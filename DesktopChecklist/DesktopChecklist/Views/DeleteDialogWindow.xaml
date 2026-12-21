@@ -1,0 +1,23 @@
+﻿<Window x:Class="DesktopChecklist.Views.DeleteDialogWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Confirm Delete" WindowStyle="None" AllowsTransparency="True" Background="{x:Null}"
+        ShowInTaskbar="False" ResizeMode="NoResize" Topmost="True" WindowStartupLocation="CenterScreen"
+        SizeToContent="WidthAndHeight" FlowDirection="LeftToRight"
+        FontFamily="{StaticResource AppFontFamily}" TextElement.FontFamily="{StaticResource AppFontFamily}"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Border Width="310" Background="#FCFFFFFF" CornerRadius="18" Padding="20,18" BorderBrush="#44000000" BorderThickness="1.5" SnapsToDevicePixels="True">
+        <StackPanel>
+            <Border Width="40" Height="40" CornerRadius="20" Background="#22FF3B30" BorderBrush="#55FF3B30" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,10">
+                <TextBlock Text="&#x1F5D1;" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <TextBlock Text="Delete Note?" FontSize="17" FontWeight="Bold" Foreground="#141416" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+            <TextBlock Text="{Binding DeleteDialogMessage}" FontSize="13.5" Foreground="#3A3A3C" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,18"/>
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Button Grid.Column="0" Content="Cancel" Command="{Binding CancelDeleteCommand}" Style="{StaticResource DialogCancelButton}"/>
+                <Button Grid.Column="2" Content="Delete" Command="{Binding ConfirmDeleteCommand}" Style="{StaticResource DialogDeleteButton}"/>
+            </Grid>
+        </StackPanel>
+    </Border>
+</Window>

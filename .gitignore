@@ -1,0 +1,20 @@
+# Build & Publish outputs
+bin/
+obj/
+publish/
+publish_offline/
+release_artifacts/
+_rollback_backup/
+Output/
+*.user
+*.suo
+*.pdb
+*.log
+*.bak
+*.tmp
+*.zip
+DesktopChecklist_*_Setup.exe
+
+# IDE
+.vs/
+.vscode/
