@@ -21,12 +21,9 @@ DesktopChecklist was built to solve the everyday frustrations of Windows desktop
 
 ---
 
-## Download & Run
+## Download & Install
 
-Download the latest release from the **[Releases](https://github.com/brouzb/DesktopChecklist/releases/latest)** page:
-
-- **`DesktopChecklist_v1.0.0_x64_Setup.exe`** *(if attached)* — Standard offline installer.
-- **`DesktopChecklist_v1.0.0_x64_Portable.zip`** — Extract to any writable folder (e.g., `D:\Apps\DesktopChecklist\`) and run `DesktopChecklist.exe`.
+Download **`DesktopChecklist_v1.0.0_x64_Setup.exe`** from the **[Releases](https://github.com/brouzb/DesktopChecklist/releases/latest)** page and run the installer.
 
 > **System Requirements:** Windows 10 or Windows 11 (64-bit). No external runtimes or internet connection required.
 
