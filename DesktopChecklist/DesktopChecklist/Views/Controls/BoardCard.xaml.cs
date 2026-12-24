@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -53,7 +53,7 @@ namespace DesktopChecklist.Views.Controls
         private void ResizeGrip_MouseMove(object sender, MouseEventArgs e)
         {
             if (!_isResizing || DataContext is not ChecklistBoardViewModel board) return;
-            long now = Environment.TickCount64;
+            long now = DesktopChecklist.Core.Helpers.Compat.TickCount64;
             if (now - _lastResizeTick < 16) return;
             _lastResizeTick = now;
 
@@ -92,8 +92,8 @@ namespace DesktopChecklist.Views.Controls
                 string combined = pasted;
                 if (sender is System.Windows.Controls.TextBox tb && !string.IsNullOrEmpty(tb.Text))
                 {
-                    int start = System.Math.Clamp(tb.SelectionStart, 0, tb.Text.Length);
-                    int len = System.Math.Clamp(tb.SelectionLength, 0, tb.Text.Length - start);
+                    int start = DesktopChecklist.Core.Helpers.Compat.Clamp(tb.SelectionStart, 0, tb.Text.Length);
+                    int len = DesktopChecklist.Core.Helpers.Compat.Clamp(tb.SelectionLength, 0, tb.Text.Length - start);
                     combined = tb.Text.Substring(0, start) + pasted + tb.Text.Substring(start + len);
                 }
 
@@ -234,7 +234,7 @@ namespace DesktopChecklist.Views.Controls
                 foreach (UIElement child in headerGrid.Children)
                 {
                     if (child.Visibility != Visibility.Visible) continue;
-                    int col = Math.Clamp(Grid.GetColumn(child), 0, colCount - 1);
+                    int col = DesktopChecklist.Core.Helpers.Compat.Clamp(Grid.GetColumn(child), 0, colCount - 1);
                     child.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                     if (child.DesiredSize.Width > colWidths[col])
                         colWidths[col] = child.DesiredSize.Width;

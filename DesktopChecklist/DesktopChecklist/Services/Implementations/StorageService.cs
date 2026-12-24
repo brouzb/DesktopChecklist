@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -126,7 +126,7 @@ namespace DesktopChecklist.Services.Implementations
                         if (!File.Exists(candidate)) continue;
                         try
                         {
-                            string json = await File.ReadAllTextAsync(candidate);
+                            string json = await DesktopChecklist.Core.Helpers.Compat.ReadAllTextAsync(candidate);
                             var parsed = JsonSerializer.Deserialize<AppStateModel>(json, _jsonOptions);
                             if (parsed != null) { metaState = parsed; break; }
                         }

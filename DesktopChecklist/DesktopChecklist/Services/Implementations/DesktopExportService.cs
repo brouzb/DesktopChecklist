@@ -42,7 +42,7 @@ namespace DesktopChecklist.Services.Implementations
                 }
 
                 string content = GenerateBoardContent(board, rawTitle);
-                await File.WriteAllTextAsync(filePath, content, Utf8WithBom);
+                await DesktopChecklist.Core.Helpers.Compat.WriteAllTextAsync(filePath, content, Utf8WithBom);
                 return filePath;
             }
             catch
@@ -76,7 +76,7 @@ namespace DesktopChecklist.Services.Implementations
                     string filePath = Path.Combine(desktopPath, fileName);
                     string content = GenerateBoardContent(board, rawTitle);
 
-                    await File.WriteAllTextAsync(filePath, content, Utf8WithBom);
+                    await DesktopChecklist.Core.Helpers.Compat.WriteAllTextAsync(filePath, content, Utf8WithBom);
                     return filePath;
                 }
                 catch

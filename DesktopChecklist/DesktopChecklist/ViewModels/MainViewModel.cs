@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
@@ -214,7 +214,7 @@ namespace DesktopChecklist.ViewModels
                         }
 
                         var models = Boards.Select(b => b.ToModel()).ToList();
-                        _textSyncService.SeedBoardFileMap(new Dictionary<string, string>(loadedMap, StringComparer.OrdinalIgnoreCase), models);
+                        _textSyncService.SeedBoardFileMap(DesktopChecklist.Core.Helpers.Compat.CopyDictionary(loadedMap, StringComparer.OrdinalIgnoreCase), models);
 
                         // Save metadata JSON (and only write .txt if migrating from JSON-only folder)
                         await _storageService.SaveStateAsync(BuildState(models));
@@ -284,7 +284,7 @@ namespace DesktopChecklist.ViewModels
                 }
 
                 var models = Boards.Select(b => b.ToModel()).ToList();
-                _textSyncService.SeedBoardFileMap(new Dictionary<string, string>(loadedMap, StringComparer.OrdinalIgnoreCase), models);
+                _textSyncService.SeedBoardFileMap(DesktopChecklist.Core.Helpers.Compat.CopyDictionary(loadedMap, StringComparer.OrdinalIgnoreCase), models);
 
                 _isLoaded = true;
                 _startupService.ConfigureStartup(_storageService.StorageFolder);

@@ -1,8 +1,7 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -13,43 +12,56 @@ namespace DesktopChecklist.Native
     public class DesktopWindowManager : IDisposable
     {
         private static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
-        private const int WM_WINDOWPOSCHANGING = 0x0046;
-        private const uint SWP_HIDEWINDOW = 0x0080;
+        private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
+
+        private const int GWLP_HWNDPARENT = -8;
+        private const int GWL_EXSTYLE = -20;
+        private const long WS_EX_TOPMOST = 0x8;
+        private const long WS_EX_TOOLWINDOW = 0x80;
+        private const long WS_EX_APPWINDOW = 0x40000;
+
+        private const uint SWP_NOSIZE = 0x1;
+        private const uint SWP_NOMOVE = 0x2;
+        private const uint SWP_NOZORDER = 0x4;
+        private const uint SWP_NOACTIVATE = 0x10;
+        private const uint SWP_SHOWWINDOW = 0x40;
+        private const uint SWP_NOOWNERZORDER = 0x200;
+        private const uint SWP_NOSENDCHANGING = 0x400;
+
+        // NOSENDCHANGING ensures our own Z-order moves bypass the WndProc freeze.
+        private const uint ZFlags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE |
+                                    SWP_NOOWNERZORDER | SWP_NOSENDCHANGING;
+
+        private const uint GW_HWNDNEXT = 2;
         private const uint GW_HWNDPREV = 3;
+        private const int WM_ERASEBKGND = 0x14;
+        private const int WM_WINDOWPOSCHANGING = 0x46;
+        private const int WM_DISPLAYCHANGE = 0x7E;
+        private const int WM_SYSCOMMAND = 0x112;
+        private const int SC_MINIMIZE = 0xF020;
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct WINDOWPOS
-        {
-            public IntPtr hwnd;
-            public IntPtr hwndInsertAfter;
-            public int x;
-            public int y;
-            public int cx;
-            public int cy;
-            public uint flags;
-        }
+        private static readonly TimeSpan BurstInterval = TimeSpan.FromMilliseconds(30);
+        private static readonly TimeSpan ShownInterval = TimeSpan.FromMilliseconds(100);
+        private static readonly TimeSpan IdleInterval = TimeSpan.FromMilliseconds(250);
 
-        [DllImport("user32.dll")]
-        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-        private static readonly uint _ownProcessId = (uint)Environment.ProcessId;
+        // Accessed on WPF UI thread only.
         private static readonly List<DesktopWindowManager> _instances = new List<DesktopWindowManager>();
-        private static IntPtr _cachedDesktopHwnd = IntPtr.Zero;
-
-        private static NativeMethods.WinEventDelegate _winEventProc;
-        private static IntPtr _hookForeground = IntPtr.Zero;
-        private static IntPtr _hookDesktopSwitch = IntPtr.Zero;
-        private static DispatcherTimer _winDVerifyTimer;
-        private static bool _isWinDRaised;
-        private static bool _allowInternalZOrder;
+        private static readonly string SentinelTitle = "DesktopChecklist.ZSentinel." + Guid.NewGuid().ToString("N");
+        private static HwndSource _sentinel;
+        private static DispatcherTimer _timer;
+        private static WinEventProc _winEventProc;
+        private static IntPtr _hook;
+        private static bool _desktopShown;
+        private static int _burstTicks;
 
         private readonly Window _window;
         private readonly bool _isControlBar;
-        private IntPtr _hwnd = IntPtr.Zero;
+        private IntPtr _hwnd;
         private HwndSource _hwndSource;
         private uint _taskbarCreatedMsg;
         private bool _isPinnedOnTop;
-        private bool _isDesktopLayerReady;
+        private bool _isReady;
         private bool _isDisposed;
 
         public event Action DisplayChanged;
@@ -64,10 +76,16 @@ namespace DesktopChecklist.Native
             set => _isPinnedOnTop = value;
         }
 
+        private bool Pinned => _isPinnedOnTop && !_isControlBar;
+
         public DesktopWindowManager(Window window, bool isControlBar = false)
         {
             _window = window ?? throw new ArgumentNullException(nameof(window));
             _isControlBar = isControlBar;
+            if (!window.IsLoaded)
+            {
+                try { _window.ShowActivated = false; } catch { }
+            }
         }
 
         public void Initialize(bool rePinAll = false)
@@ -81,395 +99,52 @@ namespace DesktopChecklist.Native
 
                 _hwndSource = HwndSource.FromHwnd(_hwnd);
                 _hwndSource?.AddHook(WndProc);
-                _taskbarCreatedMsg = NativeMethods.RegisterWindowMessage("TaskbarCreated");
+                _taskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
 
-                ExcludeFromAeroPeek(_hwnd);
+                int exclude = 1;
+                try { DwmSetWindowAttribute(_hwnd, 12 /* DWMWA_EXCLUDED_FROM_PEEK */, ref exclude, sizeof(int)); } catch { }
 
-                lock (_instances)
-                {
-                    if (!_instances.Contains(this))
-                        _instances.Add(this);
-                }
+                if (!_instances.Contains(this))
+                    _instances.Add(this);
 
-                EnsureWinEventHooks();
+                EnsureWatcher();
             }
 
-            if (_isPinnedOnTop && !_isControlBar)
+            _isReady = false;
+
+            // Never attach a cross-process owner (Progman) or WPF hidden owner.
+            SetWindowLongPtr(_hwnd, GWLP_HWNDPARENT, IntPtr.Zero);
+
+            long ex = GetWindowLongPtr(_hwnd, GWL_EXSTYLE).ToInt64();
+            ex = (ex & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW;
+            SetWindowLongPtr(_hwnd, GWL_EXSTYLE, new IntPtr(ex));
+
+            _window.Topmost = Pinned;
+            if (Pinned)
             {
-                ConfigureTopmost();
-                if (_window.IsLoaded)
-                    ClampToPrimaryScreen();
+                ApplyPinned();
             }
             else
             {
-                ConfigureDesktopBottomWindow();
-                if (_window.IsLoaded && _isControlBar)
-                    ClampToPrimaryScreen();
-                if (rePinAll)
-                    RePinAllDesktopWindows(forceOrder: true);
-            }
-        }
-
-        private static void ExcludeFromAeroPeek(IntPtr hwnd)
-        {
-            if (hwnd == IntPtr.Zero) return;
-            try
-            {
-                int exclude = 1;
-                NativeMethods.DwmSetWindowAttribute(
-                    hwnd,
-                    NativeConstants.DWMWA_EXCLUDED_FROM_PEEK,
-                    ref exclude,
-                    sizeof(int));
-            }
-            catch { }
-        }
-
-        private static void EnsureWinEventHooks()
-        {
-            if (_winEventProc != null) return;
-
-            _winEventProc = OnWinEvent;
-            uint flags = NativeConstants.WINEVENT_OUTOFCONTEXT | NativeConstants.WINEVENT_SKIPOWNPROCESS;
-
-            _hookForeground = NativeMethods.SetWinEventHook(
-                NativeConstants.EVENT_SYSTEM_FOREGROUND,
-                NativeConstants.EVENT_SYSTEM_FOREGROUND,
-                IntPtr.Zero, _winEventProc, 0, 0, flags);
-
-            _hookDesktopSwitch = NativeMethods.SetWinEventHook(
-                NativeConstants.EVENT_SYSTEM_DESKTOPSWITCH,
-                NativeConstants.EVENT_SYSTEM_DESKTOPSWITCH,
-                IntPtr.Zero, _winEventProc, 0, 0, flags);
-
-            _winDVerifyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
-            _winDVerifyTimer.Tick += (s, e) =>
-            {
-                _winDVerifyTimer.Stop();
-                VerifyDesktopLayerAfterWinD();
-            };
-        }
-
-        private static void ReleaseWinEventHooks()
-        {
-            if (_winDVerifyTimer != null)
-            {
-                _winDVerifyTimer.Stop();
-                _winDVerifyTimer = null;
+                SetZ(_hwnd, HWND_NOTOPMOST);
+                Reconcile(true);
             }
 
-            if (_hookForeground != IntPtr.Zero)
-            {
-                NativeMethods.UnhookWinEvent(_hookForeground);
-                _hookForeground = IntPtr.Zero;
-            }
-            if (_hookDesktopSwitch != IntPtr.Zero)
-            {
-                NativeMethods.UnhookWinEvent(_hookDesktopSwitch);
-                _hookDesktopSwitch = IntPtr.Zero;
-            }
+            _isReady = true;
 
-            _winEventProc = null;
-        }
+            if (_window.IsLoaded && (_isControlBar || Pinned))
+                ClampToPrimaryScreen();
 
-        private static void OnWinEvent(
-            IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
-            int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
-        {
-            try
-            {
-                if (eventType == NativeConstants.EVENT_SYSTEM_DESKTOPSWITCH)
-                {
-                    ScheduleWinDVerify();
-                    return;
-                }
-
-                if (eventType != NativeConstants.EVENT_SYSTEM_FOREGROUND || hwnd == IntPtr.Zero)
-                    return;
-
-                GetWindowThreadProcessId(hwnd, out uint pid);
-                if (pid == _ownProcessId) return;
-
-                string cls = GetWindowClassName(hwnd);
-
-                // Ignore taskbar / tray / system popups completely -> ZERO flicker on tray/taskbar clicks!
-                if (cls == "Shell_TrayWnd" ||
-                    cls == "Shell_SecondaryTrayWnd" ||
-                    cls == "NotifyIconOverflowWindow" ||
-                    cls == "TopLevelWindowForOverflowXamlIsland" ||
-                    cls == "Windows.UI.Core.CoreWindow" ||
-                    cls == "XamlExplorerHostIslandWindow")
-                {
-                    return;
-                }
-
-                if (cls == "WorkerW" || cls == "Progman" || cls == "SHELLDLL_DefView" || cls == "SysListView32")
-                {
-                    // Check immediately if Win+D raised the desktop above our layer
-                    VerifyDesktopLayerAfterWinD(hwnd);
-                    ScheduleWinDVerify();
-                }
-                else
-                {
-                    // A normal app (Chrome, VS Code, Explorer window, etc.) became foreground
-                    if (_isWinDRaised || IsDesktopLayerAboveWindow(hwnd))
-                    {
-                        SendDesktopLayerToBottom();
-                    }
-                    ReassertPinnedWindowsIfNeeded();
-                }
-            }
-            catch { }
-        }
-
-        private static void ScheduleWinDVerify()
-        {
-            if (_winDVerifyTimer == null) return;
-            _winDVerifyTimer.Stop();
-            _winDVerifyTimer.Start();
-        }
-
-        private static void VerifyDesktopLayerAfterWinD(IntPtr foregroundHint = default)
-        {
-            List<DesktopWindowManager> desktopWins;
-            lock (_instances)
-            {
-                if (_instances.Any(m => m.IsDragging)) return;
-                desktopWins = _instances
-                    .Where(m => !m._isDisposed && m._hwnd != IntPtr.Zero && !m.IsIntentionallyHidden && !m._isPinnedOnTop)
-                    .ToList();
-            }
-            if (desktopWins.Count == 0) return;
-
-            IntPtr desktopHost = GetDesktopHost();
-            IntPtr refHost = (foregroundHint != IntPtr.Zero &&
-                              (GetWindowClassName(foregroundHint) == "WorkerW" || GetWindowClassName(foregroundHint) == "Progman"))
-                ? foregroundHint
-                : desktopHost;
-
-            if (refHost == IntPtr.Zero) return;
-
-            // Only raise if Win+D actually pushed WorkerW/Progman ABOVE our desktop surface!
-            // Normal desktop clicks keep Progman below us, so this returns false -> ZERO flicker!
-            bool coveredByDesktop = desktopWins.Any(w => IsWindowAbove(refHost, w._hwnd));
-            if (coveredByDesktop)
-            {
-                RaiseDesktopLayerAboveDesktopHost(desktopWins, refHost);
-            }
-
-            ReassertPinnedWindowsIfNeeded();
-        }
-
-        private static void RaiseDesktopLayerAboveDesktopHost(List<DesktopWindowManager> desktopWins, IntPtr desktopHost)
-        {
-            var ordered = desktopWins.Where(m => !m._isControlBar)
-                .Concat(desktopWins.Where(m => m._isControlBar))
-                .ToList();
-            if (ordered.Count == 0) return;
-
-            IntPtr prev = NativeMethods.GetWindow(desktopHost, GW_HWNDPREV);
-            IntPtr insertAfter = prev != IntPtr.Zero ? prev : NativeConstants.HWND_TOP;
-
-            _isWinDRaised = true;
-            _allowInternalZOrder = true;
-            try
-            {
-                // Place control bar on top of surface, both directly above the raised WorkerW
-                for (int i = ordered.Count - 1; i >= 0; i--)
-                {
-                    var m = ordered[i];
-                    uint flags = NativeConstants.SWP_NOMOVE |
-                                 NativeConstants.SWP_NOSIZE |
-                                 NativeConstants.SWP_NOACTIVATE |
-                                 NativeConstants.SWP_NOOWNERZORDER |
-                                 NativeConstants.SWP_NOSENDCHANGING;
-                    if (m._window.IsVisible && !NativeMethods.IsWindowVisible(m._hwnd))
-                        flags |= NativeConstants.SWP_SHOWWINDOW;
-
-                    NativeMethods.SetWindowPos(m._hwnd, insertAfter, 0, 0, 0, 0, flags);
-                    insertAfter = m._hwnd;
-                }
-            }
-            finally { _allowInternalZOrder = false; }
-        }
-
-        private static void SendDesktopLayerToBottom()
-        {
-            List<DesktopWindowManager> desktopWins;
-            lock (_instances)
-            {
-                if (_instances.Any(m => m.IsDragging)) return;
-                desktopWins = _instances
-                    .Where(m => !m._isDisposed && m._hwnd != IntPtr.Zero && !m.IsIntentionallyHidden && !m._isPinnedOnTop)
-                    .ToList();
-            }
-            if (desktopWins.Count == 0) return;
-
-            // Put control bar at bottom first, then desktop surface below it -> ControlBar stays 1 slot above cards, both behind all apps
-            var topToBottom = desktopWins.Where(m => m._isControlBar)
-                .Concat(desktopWins.Where(m => !m._isControlBar))
-                .ToList();
-
-            _isWinDRaised = false;
-            _allowInternalZOrder = true;
-            try
-            {
-                foreach (var m in topToBottom)
-                {
-                    uint flags = NativeConstants.SWP_NOMOVE |
-                                 NativeConstants.SWP_NOSIZE |
-                                 NativeConstants.SWP_NOACTIVATE |
-                                 NativeConstants.SWP_NOOWNERZORDER |
-                                 NativeConstants.SWP_NOSENDCHANGING;
-                    if (m._window.IsVisible && !NativeMethods.IsWindowVisible(m._hwnd))
-                        flags |= NativeConstants.SWP_SHOWWINDOW;
-
-                    NativeMethods.SetWindowPos(m._hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags);
-                }
-            }
-            finally { _allowInternalZOrder = false; }
-        }
-
-        private static void ReassertPinnedWindowsIfNeeded()
-        {
-            List<DesktopWindowManager> pinned;
-            lock (_instances)
-            {
-                pinned = _instances
-                    .Where(m => !m._isDisposed && m._hwnd != IntPtr.Zero && !m.IsIntentionallyHidden && m._isPinnedOnTop)
-                    .ToList();
-            }
-
-            foreach (var p in pinned)
-            {
-                if (p._window.IsVisible && (NativeMethods.IsIconic(p._hwnd) || !NativeMethods.IsWindowVisible(p._hwnd)))
-                {
-                    NativeMethods.ShowWindow(p._hwnd, NativeConstants.SW_SHOWNOACTIVATE);
-                    p.ConfigureTopmost();
-                }
-            }
-        }
-
-        private static bool IsDesktopLayerAboveWindow(IntPtr targetHwnd)
-        {
-            List<IntPtr> hwnds;
-            lock (_instances)
-            {
-                hwnds = _instances
-                    .Where(m => !m._isDisposed && m._hwnd != IntPtr.Zero && !m.IsIntentionallyHidden && !m._isPinnedOnTop)
-                    .Select(m => m._hwnd)
-                    .ToList();
-            }
-            foreach (var h in hwnds)
-            {
-                if (IsWindowAbove(h, targetHwnd)) return true;
-            }
-            return false;
-        }
-
-        private static bool IsWindowAbove(IntPtr upper, IntPtr lower)
-        {
-            if (upper == IntPtr.Zero || lower == IntPtr.Zero || upper == lower) return false;
-            IntPtr cur = NativeMethods.GetWindow(upper, NativeConstants.GW_HWNDNEXT);
-            int guard = 0;
-            while (cur != IntPtr.Zero && guard++ < 512)
-            {
-                if (cur == lower) return true;
-                cur = NativeMethods.GetWindow(cur, NativeConstants.GW_HWNDNEXT);
-            }
-            return false;
-        }
-
-        private static string GetWindowClassName(IntPtr hwnd)
-        {
-            var sb = new StringBuilder(64);
-            return NativeMethods.GetClassName(hwnd, sb, sb.Capacity) > 0 ? sb.ToString() : string.Empty;
-        }
-
-        public static IntPtr GetDesktopHost()
-        {
-            if (_cachedDesktopHwnd != IntPtr.Zero &&
-                NativeMethods.IsWindow(_cachedDesktopHwnd) &&
-                NativeMethods.FindWindowEx(_cachedDesktopHwnd, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
-            {
-                return _cachedDesktopHwnd;
-            }
-
-            IntPtr progman = NativeMethods.FindWindow("Progman", null);
-            if (progman != IntPtr.Zero &&
-                NativeMethods.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
-            {
-                _cachedDesktopHwnd = progman;
-                return progman;
-            }
-
-            IntPtr found = IntPtr.Zero;
-            NativeMethods.EnumWindows((hwnd, lParam) =>
-            {
-                if (NativeMethods.FindWindowEx(hwnd, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
-                {
-                    found = hwnd;
-                    return false;
-                }
-                return true;
-            }, IntPtr.Zero);
-
-            _cachedDesktopHwnd = found != IntPtr.Zero ? found : progman;
-            return _cachedDesktopHwnd;
-        }
-
-        private void ConfigureTopmost()
-        {
-            if (_hwnd == IntPtr.Zero || _isDisposed) return;
-
-            _isDesktopLayerReady = false;
-            if (!_window.Topmost)
-                _window.Topmost = true;
-
-            unchecked
-            {
-                uint ex = (uint)NativeMethods.GetWindowLongPtr(_hwnd, NativeConstants.GWL_EXSTYLE).ToInt64();
-                ex = (ex & ~(uint)NativeConstants.WS_EX_APPWINDOW)
-                     | (uint)NativeConstants.WS_EX_TOOLWINDOW
-                     | (uint)NativeConstants.WS_EX_TOPMOST;
-                NativeMethods.SetWindowLongPtr(_hwnd, NativeConstants.GWL_EXSTYLE, (IntPtr)(int)ex);
-            }
-
-            uint flags = NativeConstants.SWP_NOMOVE |
-                         NativeConstants.SWP_NOSIZE |
-                         NativeConstants.SWP_NOACTIVATE |
-                         NativeConstants.SWP_FRAMECHANGED;
-            if (!IsIntentionallyHidden && _window.IsVisible)
-                flags |= NativeConstants.SWP_SHOWWINDOW;
-
-            NativeMethods.SetWindowPos(_hwnd, NativeConstants.HWND_TOPMOST, 0, 0, 0, 0, flags);
-        }
-
-        private void ConfigureDesktopBottomWindow()
-        {
-            if (_hwnd == IntPtr.Zero || _isDisposed || _isPinnedOnTop) return;
-
-            if (_window.Topmost)
-                _window.Topmost = false;
-
-            unchecked
-            {
-                uint ex = (uint)NativeMethods.GetWindowLongPtr(_hwnd, NativeConstants.GWL_EXSTYLE).ToInt64();
-                ex = (ex & ~(uint)NativeConstants.WS_EX_APPWINDOW & ~(uint)NativeConstants.WS_EX_TOPMOST)
-                     | (uint)NativeConstants.WS_EX_TOOLWINDOW;
-                NativeMethods.SetWindowLongPtr(_hwnd, NativeConstants.GWL_EXSTYLE, (IntPtr)(int)ex);
-            }
-
-            _isDesktopLayerReady = true;
-            SendDesktopLayerToBottom();
+            if (rePinAll)
+                RePinAllDesktopWindows(true);
         }
 
         public static void RePinAllDesktopWindows(bool forceOrder = true)
         {
-            if (_isWinDRaised)
-                VerifyDesktopLayerAfterWinD();
-            else
-                SendDesktopLayerToBottom();
+            foreach (var m in _instances.Where(m => !m._isDisposed && m.Pinned).ToList())
+                m.ApplyPinned();
+
+            Reconcile(forceOrder);
         }
 
         public static void PromoteInstanceToTopOfDeck(DesktopWindowManager promoted)
@@ -477,28 +152,224 @@ namespace DesktopChecklist.Native
             if (promoted == null || promoted._hwnd == IntPtr.Zero || promoted._isDisposed)
                 return;
 
-            // Only pinned topmost windows need Win32 Z-order promotion; desktop cards use pure WPF Canvas ZIndex
-            if (promoted._isPinnedOnTop)
-            {
-                NativeMethods.SetWindowPos(
-                    promoted._hwnd,
-                    NativeConstants.HWND_TOPMOST,
-                    0, 0, 0, 0,
-                    NativeConstants.SWP_NOMOVE |
-                    NativeConstants.SWP_NOSIZE |
-                    NativeConstants.SWP_NOACTIVATE |
-                    NativeConstants.SWP_NOOWNERZORDER |
-                    NativeConstants.SWP_NOSENDCHANGING);
-            }
+            promoted.PromoteCore();
         }
 
         public static void RaiseControlBarOnly()
         {
-            if (_isWinDRaised)
-                VerifyDesktopLayerAfterWinD();
-            else
-                SendDesktopLayerToBottom();
+            Reconcile(true);
         }
+
+        private void PromoteCore()
+        {
+            if (!_instances.Remove(this)) return;
+            _instances.Add(this);
+            if (Pinned) ApplyPinned();
+            else Reconcile(true);
+        }
+
+        private void ApplyPinned()
+        {
+            if (_hwnd == IntPtr.Zero || _isDisposed) return;
+            uint flags = ZFlags;
+            if (!IsIntentionallyHidden && _window.IsVisible)
+                flags |= SWP_SHOWWINDOW;
+
+            SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+        }
+
+        private static void EnsureWatcher()
+        {
+            if (_sentinel != null) return;
+
+            _sentinel = new HwndSource(new HwndSourceParameters(SentinelTitle)
+            {
+                WindowStyle = unchecked((int)0x88000000), // WS_POPUP | WS_DISABLED
+                ExtendedWindowStyle = (int)WS_EX_TOOLWINDOW,
+                Width = 0,
+                Height = 0
+            });
+
+            _desktopShown = false;
+            IntPtr host = GetDesktopHost();
+            if (host != IntPtr.Zero)
+                AnchorSentinelAboveHost(host);
+            else
+                SetZ(_sentinel.Handle, HWND_BOTTOM);
+
+            _winEventProc = (hook, ev, hwnd, obj, child, thread, time) =>
+            {
+                try
+                {
+                    _burstTicks = 12;
+                    if (_timer != null && _timer.Interval != BurstInterval)
+                        _timer.Interval = BurstInterval;
+                    Reconcile();
+                }
+                catch { }
+            };
+
+            _hook = SetWinEventHook(3, 3 /* EVENT_SYSTEM_FOREGROUND */, IntPtr.Zero, _winEventProc, 0, 0, 0 /* WINEVENT_OUTOFCONTEXT */);
+
+            _timer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = IdleInterval };
+            _timer.Tick += (s, e) =>
+            {
+                try
+                {
+                    Reconcile();
+                    if (_burstTicks > 0) _burstTicks--;
+                    var next = _burstTicks > 0 ? BurstInterval : (_desktopShown ? ShownInterval : IdleInterval);
+                    if (_timer.Interval != next)
+                        _timer.Interval = next;
+                }
+                catch { }
+            };
+            _timer.Start();
+        }
+
+        private static void AnchorSentinelAboveHost(IntPtr host)
+        {
+            if (_sentinel == null || host == IntPtr.Zero) return;
+
+            var ours = new HashSet<IntPtr>(_instances.Where(m => !m._isDisposed && m._hwnd != IntPtr.Zero).Select(m => m._hwnd));
+            ours.Add(_sentinel.Handle);
+
+            IntPtr anchor = GetWindow(host, GW_HWNDPREV);
+            int guard = 0;
+            while (anchor != IntPtr.Zero && ours.Contains(anchor) && guard++ < 256)
+                anchor = GetWindow(anchor, GW_HWNDPREV);
+
+            bool anchorIsTopmost = anchor != IntPtr.Zero &&
+                (GetWindowLongPtr(anchor, GWL_EXSTYLE).ToInt64() & WS_EX_TOPMOST) != 0;
+
+            SetZ(_sentinel.Handle, (anchor != IntPtr.Zero && !anchorIsTopmost) ? anchor : HWND_NOTOPMOST);
+        }
+
+        // Idempotent: derives state from live OS Z-order on every event and timer tick.
+        private static void Reconcile(bool force = false)
+        {
+            if (_sentinel == null || _instances.Any(m => m.IsDragging)) return;
+            IntPtr host = GetDesktopHost();
+            if (host == IntPtr.Zero) return;
+
+            // Top to bottom: ControlBar first, then most recently promoted desktop windows.
+            var layer = _instances
+                .Where(m => !m._isDisposed && m._hwnd != IntPtr.Zero && !m.Pinned && !m.IsIntentionallyHidden)
+                .Reverse()
+                .OrderByDescending(m => m._isControlBar)
+                .ToList();
+
+            // If sentinel is currently BELOW host, Explorer has raised host for Show Desktop.
+            bool shown = FindWindowEx(IntPtr.Zero, host, null, SentinelTitle) != IntPtr.Zero;
+            bool stale = shown && layer.Any(m => !IsAbove(m._hwnd, host));
+            if (!force && !stale && shown == _desktopShown) return;
+            _desktopShown = shown;
+
+            if (!shown)
+            {
+                // Normal mode (behind apps, strictly above WorkerW/Progman).
+                var ours = new HashSet<IntPtr>(layer.Select(m => m._hwnd));
+                ours.Add(_sentinel.Handle);
+
+                IntPtr anchor = GetWindow(host, GW_HWNDPREV);
+                int guard = 0;
+                while (anchor != IntPtr.Zero && ours.Contains(anchor) && guard++ < 256)
+                    anchor = GetWindow(anchor, GW_HWNDPREV);
+
+                bool anchorIsTopmost = anchor != IntPtr.Zero &&
+                    (GetWindowLongPtr(anchor, GWL_EXSTYLE).ToInt64() & WS_EX_TOPMOST) != 0;
+
+                IntPtr insertAfter = (anchor != IntPtr.Zero && !anchorIsTopmost) ? anchor : HWND_NOTOPMOST;
+
+                for (int i = 0; i < layer.Count; i++)
+                {
+                    IntPtr h = layer[i]._hwnd;
+                    // Explicitly clear WS_EX_TOPMOST (HWND_BOTTOM alone does not clear it on Win10/11).
+                    if ((GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64() & WS_EX_TOPMOST) != 0)
+                        SetZ(h, HWND_NOTOPMOST);
+
+                    SetZ(h, insertAfter);
+                    insertAfter = h;
+                }
+
+                // Keep sentinel right under our desktop layer and strictly above host.
+                SetZ(_sentinel.Handle, insertAfter);
+                return;
+            }
+
+            // Show Desktop active: place layer at the bottom of the topmost band
+            // (above raised icon host, below taskbar and pinned notes).
+            if (layer.Count == 0) return;
+
+            var layerSet = new HashSet<IntPtr>(layer.Select(m => m._hwnd));
+            IntPtr first = layer[0]._hwnd;
+            if ((GetWindowLongPtr(first, GWL_EXSTYLE).ToInt64() & WS_EX_TOPMOST) == 0)
+                SetZ(first, HWND_TOPMOST);
+
+            bool placed = false;
+            int walkGuard = 0;
+            for (IntPtr h = GetWindow(host, GW_HWNDPREV); h != IntPtr.Zero && !placed && walkGuard++ < 4096; h = GetWindow(h, GW_HWNDPREV))
+            {
+                if (!layerSet.Contains(h) && (GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64() & WS_EX_TOPMOST) != 0)
+                    placed = SetZ(first, h);
+            }
+            if (!placed)
+                SetZ(first, HWND_TOPMOST);
+
+            for (int i = 1; i < layer.Count; i++)
+            {
+                IntPtr h = layer[i]._hwnd;
+                if ((GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64() & WS_EX_TOPMOST) == 0)
+                    SetZ(h, HWND_TOPMOST);
+
+                SetZ(h, layer[i - 1]._hwnd);
+            }
+        }
+
+        // Dynamic lookup every time because Explorer can move SHELLDLL_DefView between Progman and WorkerW.
+        public static IntPtr GetDesktopHost()
+        {
+            IntPtr progman = FindWindow("Progman", null);
+            if (progman != IntPtr.Zero &&
+                FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
+                return progman;
+
+            IntPtr worker = IntPtr.Zero;
+            while ((worker = FindWindowEx(IntPtr.Zero, worker, "WorkerW", null)) != IntPtr.Zero)
+            {
+                if (FindWindowEx(worker, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
+                    return worker;
+            }
+
+            IntPtr found = IntPtr.Zero;
+            NativeMethods.EnumWindows((hwnd, lParam) =>
+            {
+                if (FindWindowEx(hwnd, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
+                {
+                    found = hwnd;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            return found != IntPtr.Zero ? found : progman;
+        }
+
+        private static bool SetZ(IntPtr hwnd, IntPtr after)
+            => SetWindowPos(hwnd, after, 0, 0, 0, 0, ZFlags);
+
+        private static bool IsAbove(IntPtr upper, IntPtr lower)
+        {
+            if (upper == IntPtr.Zero || lower == IntPtr.Zero || upper == lower) return false;
+            int guard = 0;
+            for (IntPtr h = GetWindow(upper, GW_HWNDNEXT); h != IntPtr.Zero && guard++ < 4096; h = GetWindow(h, GW_HWNDNEXT))
+            {
+                if (h == lower) return true;
+            }
+            return false;
+        }
+
+        // ---- Geometry & Drag ----
 
         private double Scale
         {
@@ -533,12 +404,9 @@ namespace DesktopChecklist.Native
         private void MoveToScreenPixels(int screenX, int screenY)
         {
             if (_hwnd == IntPtr.Zero) return;
-            NativeMethods.SetWindowPos(
+            SetWindowPos(
                 _hwnd, IntPtr.Zero, screenX, screenY, 0, 0,
-                NativeConstants.SWP_NOSIZE |
-                NativeConstants.SWP_NOZORDER |
-                NativeConstants.SWP_NOACTIVATE |
-                NativeConstants.SWP_NOSENDCHANGING);
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
         }
 
         public void BeginDrag(UIElement source, Action completed = null, Action onMove = null)
@@ -552,30 +420,33 @@ namespace DesktopChecklist.Native
             IsDragging = true;
             source.CaptureMouse();
 
-            void OnMove(object s, MouseEventArgs e)
+            MouseEventHandler onMoveHandler = null;
+            MouseButtonEventHandler onUpHandler = null;
+            MouseEventHandler onLostHandler = null;
+
+            Action endDrag = () =>
+            {
+                if (!IsDragging) return;
+                IsDragging = false;
+                source.MouseMove -= onMoveHandler;
+                source.MouseLeftButtonUp -= onUpHandler;
+                source.LostMouseCapture -= onLostHandler;
+                if (source.IsMouseCaptured) source.ReleaseMouseCapture();
+                completed?.Invoke();
+            };
+
+            onMoveHandler = (s, e) =>
             {
                 NativeMethods.GetCursorPos(out var cur);
                 MoveToScreenPixels(startLeft + cur.X - start.X, startTop + cur.Y - start.Y);
                 onMove?.Invoke();
-            }
+            };
+            onUpHandler = (s, e) => endDrag();
+            onLostHandler = (s, e) => endDrag();
 
-            void End()
-            {
-                if (!IsDragging) return;
-                IsDragging = false;
-                source.MouseMove -= OnMove;
-                source.MouseLeftButtonUp -= OnUp;
-                source.LostMouseCapture -= OnLost;
-                if (source.IsMouseCaptured) source.ReleaseMouseCapture();
-                completed?.Invoke();
-            }
-
-            void OnUp(object s, MouseButtonEventArgs e) => End();
-            void OnLost(object s, MouseEventArgs e) => End();
-
-            source.MouseMove += OnMove;
-            source.MouseLeftButtonUp += OnUp;
-            source.LostMouseCapture += OnLost;
+            source.MouseMove += onMoveHandler;
+            source.MouseLeftButtonUp += onUpHandler;
+            source.LostMouseCapture += onLostHandler;
         }
 
         public void ClampToPrimaryScreen()
@@ -589,87 +460,49 @@ namespace DesktopChecklist.Native
             int maxLeft = Math.Max(0, primW - (int)(120 * s));
             int maxTop = Math.Max(0, primH - (int)(80 * s));
 
-            int x = Math.Clamp(rc.Left, 0, maxLeft);
-            int y = Math.Clamp(rc.Top, 0, maxTop);
+            int x = DesktopChecklist.Core.Helpers.Compat.Clamp(rc.Left, 0, maxLeft);
+            int y = DesktopChecklist.Core.Helpers.Compat.Clamp(rc.Top, 0, maxTop);
             if (x != rc.Left || y != rc.Top)
                 MoveToScreenPixels(x, y);
         }
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg == NativeConstants.WM_ERASEBKGND)
+            if (msg == WM_ERASEBKGND)
             {
                 handled = true;
                 return new IntPtr(1);
             }
 
-            if (msg == NativeConstants.WM_SYSCOMMAND)
+            if (msg == WM_SYSCOMMAND && (wParam.ToInt64() & 0xFFF0) == SC_MINIMIZE)
             {
-                int cmd = wParam.ToInt32() & 0xFFF0;
-                if (cmd == NativeConstants.SC_MINIMIZE)
-                {
-                    handled = true;
-                    return IntPtr.Zero;
-                }
+                handled = true;
+                return IntPtr.Zero;
             }
 
-            if (msg == WM_WINDOWPOSCHANGING && _isPinnedOnTop && !_allowInternalZOrder && lParam != IntPtr.Zero)
+            // Block external/WPF Z-order changes; our own moves pass SWP_NOSENDCHANGING.
+            if (msg == WM_WINDOWPOSCHANGING && _isReady && lParam != IntPtr.Zero)
             {
                 var wp = Marshal.PtrToStructure<WINDOWPOS>(lParam);
-                if ((wp.flags & NativeConstants.SWP_NOZORDER) == 0 &&
-                    wp.hwndInsertAfter != NativeConstants.HWND_TOPMOST)
+                if ((wp.flags & SWP_NOZORDER) == 0)
                 {
-                    wp.flags |= NativeConstants.SWP_NOZORDER;
+                    wp.flags |= SWP_NOZORDER;
                     Marshal.StructureToPtr(wp, lParam, false);
                 }
             }
 
-            if (msg == WM_WINDOWPOSCHANGING && !_isPinnedOnTop && _isDesktopLayerReady && lParam != IntPtr.Zero)
+            if (msg == WM_DISPLAYCHANGE || (_taskbarCreatedMsg != 0 && msg == (int)_taskbarCreatedMsg))
             {
-                var wp = Marshal.PtrToStructure<WINDOWPOS>(lParam);
-                bool modified = false;
-
-                // Block Win+D off-screen banish (-32000, -32000)
-                if ((wp.flags & NativeConstants.SWP_NOMOVE) == 0 && (wp.x <= -10000 || wp.y <= -10000))
+                _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
                 {
-                    wp.flags |= NativeConstants.SWP_NOMOVE | NativeConstants.SWP_NOSIZE;
-                    modified = true;
-                }
-
-                // Block unsolicited hiding unless user toggled Hide Notes
-                if (!IsIntentionallyHidden && (wp.flags & SWP_HIDEWINDOW) != 0)
-                {
-                    wp.flags &= ~SWP_HIDEWINDOW;
-                    modified = true;
-                }
-
-                // Lock Z-order so clicking/typing NEVER raises over other apps and NEVER triggers DWM flicker
-                if (!_allowInternalZOrder && (wp.flags & NativeConstants.SWP_NOZORDER) == 0)
-                {
-                    wp.flags |= NativeConstants.SWP_NOZORDER;
-                    modified = true;
-                }
-
-                if (modified)
-                    Marshal.StructureToPtr(wp, lParam, false);
+                    if (_isDisposed) return;
+                    if (!Pinned) DisplayChanged?.Invoke();
+                    if (Pinned || _isControlBar) ClampToPrimaryScreen();
+                    if (Pinned) ApplyPinned();
+                    else Reconcile(true);
+                }));
             }
 
-            if (msg == NativeConstants.WM_DISPLAYCHANGE ||
-                (_taskbarCreatedMsg != 0 && msg == (int)_taskbarCreatedMsg))
-            {
-                _cachedDesktopHwnd = IntPtr.Zero;
-                if (_isPinnedOnTop)
-                {
-                    ConfigureTopmost();
-                    ClampToPrimaryScreen();
-                }
-                else
-                {
-                    DisplayChanged?.Invoke();
-                    if (_isControlBar) ClampToPrimaryScreen();
-                    RePinAllDesktopWindows(forceOrder: true);
-                }
-            }
             return IntPtr.Zero;
         }
 
@@ -684,17 +517,72 @@ namespace DesktopChecklist.Native
                 _hwndSource = null;
             }
 
-            bool empty;
-            lock (_instances)
-            {
-                _instances.Remove(this);
-                empty = _instances.Count == 0;
-            }
+            _instances.Remove(this);
+            if (_instances.Count > 0 || _sentinel == null) return;
 
-            if (empty)
+            if (_timer != null)
             {
-                ReleaseWinEventHooks();
+                _timer.Stop();
+                _timer = null;
             }
+            if (_hook != IntPtr.Zero)
+            {
+                UnhookWinEvent(_hook);
+                _hook = IntPtr.Zero;
+            }
+            _winEventProc = null;
+            _sentinel.Dispose();
+            _sentinel = null;
         }
+
+        // ---- P/Invoke ----
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WINDOWPOS
+        {
+            public IntPtr hwnd;
+            public IntPtr hwndInsertAfter;
+            public int x;
+            public int y;
+            public int cx;
+            public int cy;
+            public uint flags;
+        }
+
+        private delegate void WinEventProc(
+            IntPtr hook, uint ev, IntPtr hwnd,
+            int idObject, int idChild, uint thread, uint time);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindow(string cls, string title);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string cls, string title);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+        private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+        private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint RegisterWindowMessage(string name);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetWinEventHook(
+            uint min, uint max, IntPtr module, WinEventProc proc,
+            uint pid, uint thread, uint flags);
+
+        [DllImport("user32.dll")]
+        private static extern bool UnhookWinEvent(IntPtr hook);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
     }
 }

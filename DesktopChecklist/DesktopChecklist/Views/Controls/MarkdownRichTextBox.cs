@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -392,7 +392,7 @@ namespace DesktopChecklist.Views.Controls
             {
                 var doc = CreateBaseDocument();
                 string text = markdown ?? string.Empty;
-                bool hasMarkdownBold = text.Contains("**", StringComparison.Ordinal) && BoldSpanRegex.IsMatch(text);
+                bool hasMarkdownBold = text.IndexOf("**", StringComparison.Ordinal) >= 0 && BoldSpanRegex.IsMatch(text);
                 bool defaultBold = !hasMarkdownBold && DefaultIsBold;
 
                 string mode = ChecklistBoardViewModel.NormalizeTextDirection(VisualAlignMode);

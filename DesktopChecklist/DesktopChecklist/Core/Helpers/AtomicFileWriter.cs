@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -47,7 +47,7 @@ namespace DesktopChecklist.Core.Helpers
                 {
                     try
                     {
-                        File.Move(tempPath, targetPath, overwrite: true);
+                        DesktopChecklist.Core.Helpers.Compat.MoveOverwrite(tempPath, targetPath);
                         return;
                     }
                     catch (Exception ex) when (attempt < MaxRetries && (ex is IOException || ex is UnauthorizedAccessException))

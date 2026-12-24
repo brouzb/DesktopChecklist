@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -21,7 +21,7 @@ namespace DesktopChecklist.Services.Implementations
 
         private static string GetCurrentExePath()
         {
-            string exePath = Environment.ProcessPath;
+            string exePath = DesktopChecklist.Core.Helpers.Compat.ProcessPath;
             if (string.IsNullOrWhiteSpace(exePath))
                 exePath = Process.GetCurrentProcess().MainModule?.FileName;
             if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath) ||

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -38,7 +38,7 @@ namespace DesktopChecklist
 
                     if (File.Exists(logPath) && new FileInfo(logPath).Length >= MaxLogBytes)
                     {
-                        try { File.Move(logPath, logPath + ".1", overwrite: true); } catch { }
+                        try { DesktopChecklist.Core.Helpers.Compat.MoveOverwrite(logPath, logPath + ".1"); } catch { }
                     }
 
                     File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {msg}\r\n");
@@ -51,9 +51,9 @@ namespace DesktopChecklist
         {
             try
             {
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
                 GC.WaitForPendingFinalizers();
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
                 SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
             }
             catch { }

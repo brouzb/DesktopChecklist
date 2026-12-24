@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -141,7 +141,7 @@ namespace DesktopChecklist.Views
         {
             if (!ReferenceEquals(_draggedHost, dragged) || dragged.BoardViewModel.IsExpanded) return;
 
-            long now = Environment.TickCount64;
+            long now = DesktopChecklist.Core.Helpers.Compat.TickCount64;
             if (now - _lastMoveTick < 16) return;
             _lastMoveTick = now;
 
@@ -304,7 +304,7 @@ namespace DesktopChecklist.Views
                     {
                         string gid = _previewGroupId;
                         var others = GetGroupMembers(gid, excluded: dragged);
-                        int insertIdx = Math.Clamp(_previewIndex, 0, others.Count);
+                        int insertIdx = DesktopChecklist.Core.Helpers.Compat.Clamp(_previewIndex, 0, others.Count);
 
                         dragged.BoardViewModel.SnapGroupId = gid;
                         others.Insert(insertIdx, dragged);
@@ -535,7 +535,7 @@ namespace DesktopChecklist.Views
                     if (nat > maxW) maxW = nat;
                 }
             }
-            double targetW = Math.Clamp(Math.Ceiling(maxW), MinSyncedWidth, MaxSyncedWidth);
+            double targetW = DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Ceiling(maxW), MinSyncedWidth, MaxSyncedWidth);
             foreach (var h in members)
                 SetCardSyncedWidth(h, targetW);
             return targetW;
@@ -647,7 +647,7 @@ namespace DesktopChecklist.Views
             foreach (var anim in _animations.Values)
             {
                 double elapsedMs = (now - anim.StartTicks) * 1000.0 / freq;
-                double t = Math.Clamp(elapsedMs / AnimationDurationMs, 0.0, 1.0);
+                double t = DesktopChecklist.Core.Helpers.Compat.Clamp(elapsedMs / AnimationDurationMs, 0.0, 1.0);
                 double inv = 1.0 - t;
                 double ease = 1.0 - inv * inv * inv;
 
@@ -733,7 +733,7 @@ namespace DesktopChecklist.Views
             var wa = SystemParameters.WorkArea;
             double maxX = Math.Max(wa.Left + 4, wa.Right - stackWidth - 4);
             double maxY = Math.Max(wa.Top + 4, wa.Bottom - stackHeight - 4);
-            return new Point(Math.Clamp(x, wa.Left + 4, maxX), Math.Clamp(y, wa.Top + 4, maxY));
+            return new Point(DesktopChecklist.Core.Helpers.Compat.Clamp(x, wa.Left + 4, maxX), DesktopChecklist.Core.Helpers.Compat.Clamp(y, wa.Top + 4, maxY));
         }
     }
 }

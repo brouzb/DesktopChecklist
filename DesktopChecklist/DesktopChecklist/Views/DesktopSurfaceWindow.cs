@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -80,8 +80,8 @@ namespace DesktopChecklist.Views
                 var wa = SystemParameters.WorkArea;
                 double maxX = Math.Max(wa.Left, wa.Right - 120);
                 double maxY = Math.Max(wa.Top, wa.Bottom - 60);
-                double cx = Math.Clamp(p.X, wa.Left, maxX);
-                double cy = Math.Clamp(p.Y, wa.Top, maxY);
+                double cx = DesktopChecklist.Core.Helpers.Compat.Clamp(p.X, wa.Left, maxX);
+                double cy = DesktopChecklist.Core.Helpers.Compat.Clamp(p.Y, wa.Top, maxY);
                 if (Math.Abs(cx - p.X) >= 0.5 || Math.Abs(cy - p.Y) >= 0.5)
                     ApplyPositionDip(cx, cy);
                 CommitPositionSilently(cx, cy);
@@ -210,8 +210,8 @@ namespace DesktopChecklist.Views
             card.PreviewMouseLeftButtonDown += (s, e) => BringCardToFront(card);
 
             var wa = SystemParameters.WorkArea;
-            double x = Math.Clamp(vm.X, wa.Left, Math.Max(wa.Left, wa.Right - 120));
-            double y = Math.Clamp(vm.Y, wa.Top, Math.Max(wa.Top, wa.Bottom - 60));
+            double x = DesktopChecklist.Core.Helpers.Compat.Clamp(vm.X, wa.Left, Math.Max(wa.Left, wa.Right - 120));
+            double y = DesktopChecklist.Core.Helpers.Compat.Clamp(vm.Y, wa.Top, Math.Max(wa.Top, wa.Bottom - 60));
             host.ApplyPositionDip(x, y);
             Panel.SetZIndex(card, ++_topZIndex);
 

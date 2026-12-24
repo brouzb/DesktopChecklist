@@ -93,9 +93,9 @@ namespace DesktopChecklist.Themes
             else if (h < 300) { r1 = x; b1 = c; }
             else { r1 = c; b1 = x; }
 
-            byte r = (byte)Math.Clamp(Math.Round((r1 + m) * 255), 0, 255);
-            byte g = (byte)Math.Clamp(Math.Round((g1 + m) * 255), 0, 255);
-            byte b = (byte)Math.Clamp(Math.Round((b1 + m) * 255), 0, 255);
+            byte r = (byte)DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round((r1 + m) * 255), 0, 255);
+            byte g = (byte)DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round((g1 + m) * 255), 0, 255);
+            byte b = (byte)DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round((b1 + m) * 255), 0, 255);
             return Color.FromRgb(r, g, b);
         }
     }

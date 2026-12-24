@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
@@ -122,7 +122,7 @@ namespace DesktopChecklist
 
             try
             {
-                string exe = Environment.ProcessPath;
+                string exe = DesktopChecklist.Core.Helpers.Compat.ProcessPath;
                 if (!string.IsNullOrEmpty(exe))
                 {
                     Process.Start(new ProcessStartInfo("cmd.exe",

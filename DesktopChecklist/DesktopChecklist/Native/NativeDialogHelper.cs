@@ -1,12 +1,19 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Interop;
 
 namespace DesktopChecklist.Native
 {
     public static class NativeDialogHelper
     {
+        private sealed class Win32WindowWrapper : System.Windows.Forms.IWin32Window
+        {
+            public IntPtr Handle { get; }
+            public Win32WindowWrapper(IntPtr handle) => Handle = handle;
+        }
+
         private static T RunWithOwner<T>(Func<Window, T> show)
         {
             var owner = new Window
@@ -33,16 +40,17 @@ namespace DesktopChecklist.Native
             {
                 result = RunWithOwner(owner =>
                 {
-                    var dialog = new Microsoft.Win32.OpenFolderDialog
+                    IntPtr hwnd = new WindowInteropHelper(owner).EnsureHandle();
+                    using (var dialog = new System.Windows.Forms.FolderBrowserDialog())
                     {
-                        Title = title ?? "Select Storage Folder",
-                        Multiselect = false
-                    };
+                        dialog.Description = title ?? "Select Storage Folder";
+                        dialog.ShowNewFolderButton = true;
+                        if (!string.IsNullOrEmpty(initialDirectory) && Directory.Exists(initialDirectory))
+                            dialog.SelectedPath = initialDirectory;
 
-                    if (!string.IsNullOrEmpty(initialDirectory) && Directory.Exists(initialDirectory))
-                        dialog.InitialDirectory = initialDirectory;
-
-                    return dialog.ShowDialog(owner) == true ? dialog.FolderName : null;
+                        var res = dialog.ShowDialog(new Win32WindowWrapper(hwnd));
+                        return res == System.Windows.Forms.DialogResult.OK ? dialog.SelectedPath : null;
+                    }
                 });
             }
             catch { }

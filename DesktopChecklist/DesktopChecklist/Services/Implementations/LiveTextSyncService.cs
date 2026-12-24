@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -503,7 +503,7 @@ namespace DesktopChecklist.Services.Implementations
                         MarkSelfTouched(move.TargetPath);
                         try
                         {
-                            File.Move(move.TempPath, move.TargetPath, overwrite: true);
+                            DesktopChecklist.Core.Helpers.Compat.MoveOverwrite(move.TempPath, move.TargetPath);
                             _boardFilePaths[move.BoardId] = move.TargetPath;
                         }
                         catch

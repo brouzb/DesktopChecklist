@@ -18,3 +18,8 @@ DesktopChecklist_*_Setup.exe
 # IDE
 .vs/
 .vscode/
+installer_output/
+*.rar
+all_code.txt
+updated_code_check.txt
+*.bak*

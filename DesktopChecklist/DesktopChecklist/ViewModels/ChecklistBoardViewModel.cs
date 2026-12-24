@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -124,7 +124,7 @@ namespace DesktopChecklist.ViewModels
             get => _width;
             set
             {
-                double clamped = Math.Clamp(Math.Round(value), 240, 760);
+                double clamped = DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round(value), 240, 760);
                 if (SetProperty(ref _width, clamped))
                 {
                     OnPropertyChanged(nameof(CardSizeSliderValue));
@@ -139,7 +139,7 @@ namespace DesktopChecklist.ViewModels
             get => _height;
             set
             {
-                double clamped = Math.Clamp(Math.Round(value), 180, 860);
+                double clamped = DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round(value), 180, 860);
                 if (SetProperty(ref _height, clamped))
                 {
                     OnPropertyChanged(nameof(CardDimensionsText));
@@ -150,8 +150,8 @@ namespace DesktopChecklist.ViewModels
 
         public void SetSizeSilently(double width, double height)
         {
-            double w = Math.Clamp(Math.Round(width), 240, 760);
-            double h = Math.Clamp(Math.Round(height), 180, 860);
+            double w = DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round(width), 240, 760);
+            double h = DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round(height), 180, 860);
             bool changed = false;
             if (Math.Abs(_width - w) >= 1) { _width = w; OnPropertyChanged(nameof(Width)); OnPropertyChanged(nameof(CardSizeSliderValue)); changed = true; }
             if (Math.Abs(_height - h) >= 1) { _height = h; OnPropertyChanged(nameof(Height)); changed = true; }
@@ -163,12 +163,12 @@ namespace DesktopChecklist.ViewModels
             get => _width;
             set
             {
-                double newWidth = Math.Clamp(Math.Round(value), 240, 640);
+                double newWidth = DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round(value), 240, 640);
                 double delta = newWidth - _width;
                 if (Math.Abs(delta) >= 1)
                 {
                     _width = newWidth;
-                    _height = Math.Clamp(Math.Round(_height + delta * 1.05), 180, 760);
+                    _height = DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round(_height + delta * 1.05), 180, 760);
                     OnPropertyChanged(nameof(Width));
                     OnPropertyChanged(nameof(Height));
                     OnPropertyChanged(nameof(CardSizeSliderValue));
@@ -288,7 +288,7 @@ namespace DesktopChecklist.ViewModels
             get => _fontSize >= 10 && _fontSize <= 32 ? _fontSize : 15;
             set
             {
-                double clamped = Math.Clamp(Math.Round(value), 10, 32);
+                double clamped = DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round(value), 10, 32);
                 if (SetProperty(ref _fontSize, clamped))
                 {
                     OnPropertyChanged(nameof(FontSizeText));
@@ -505,7 +505,7 @@ namespace DesktopChecklist.ViewModels
 
         public static string StripMarkdownBold(string text)
         {
-            if (string.IsNullOrEmpty(text) || !text.Contains("**", StringComparison.Ordinal))
+            if (string.IsNullOrEmpty(text) || text.IndexOf("**", StringComparison.Ordinal) < 0)
                 return text ?? string.Empty;
             return _mdBoldRegex.Replace(text, "$1");
         }
@@ -653,13 +653,13 @@ namespace DesktopChecklist.ViewModels
 
         private static Color BoostPastel(Color c, double factor)
         {
-            static byte B(byte v, double f) => (byte)Math.Clamp((int)Math.Round(255.0 - (255.0 - v) * f), 0, 255);
+            static byte B(byte v, double f) => (byte)DesktopChecklist.Core.Helpers.Compat.Clamp((int)Math.Round(255.0 - (255.0 - v) * f), 0, 255);
             return Color.FromRgb(B(c.R, factor), B(c.G, factor), B(c.B, factor));
         }
 
         private static Color MixWhite(Color c, double whiteRatio, byte alpha)
         {
-            byte M(byte v) => (byte)Math.Clamp((int)Math.Round(v * (1.0 - whiteRatio) + 255.0 * whiteRatio), 0, 255);
+            byte M(byte v) => (byte)DesktopChecklist.Core.Helpers.Compat.Clamp((int)Math.Round(v * (1.0 - whiteRatio) + 255.0 * whiteRatio), 0, 255);
             return Color.FromArgb(alpha, M(c.R), M(c.G), M(c.B));
         }
 
