@@ -1,5 +1,5 @@
 #define MyAppName "DesktopChecklist"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.1.1"
 #define MyAppExeName "DesktopChecklist.exe"
 
 [Setup]
@@ -10,7 +10,7 @@ DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 OutputDir=installer_output
-OutputBaseFilename=DesktopChecklist_Setup_x64_Offline
+OutputBaseFilename=DesktopChecklist_v{#MyAppVersion}_x64_Setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
