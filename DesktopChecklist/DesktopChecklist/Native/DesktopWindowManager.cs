@@ -592,7 +592,7 @@ namespace DesktopChecklist.Native
                 Win32.SWP_NOSIZE | Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE | Win32.SWP_NOSENDCHANGING);
         }
 
-        public void BeginDrag(UIElement source, Action completed = null)
+        public void BeginDrag(UIElement source, Action completed = null, Action onMove = null)
         {
             if (_hwnd == IntPtr.Zero || _isDisposed || source == null || IsDragging) return;
             if (!Win32.GetWindowRect(_hwnd, out var rc)) return;
@@ -610,6 +610,7 @@ namespace DesktopChecklist.Native
             {
                 Win32.GetCursorPos(out var cur);
                 MoveToScreenPixels(startLeft + cur.X - start.X, startTop + cur.Y - start.Y);
+                onMove?.Invoke();
             }
 
             void End()

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
+using System.Windows;
+using System.Windows.Threading;
 using DesktopChecklist.Native;
 using DesktopChecklist.ViewModels;
 
@@ -11,7 +13,8 @@ namespace DesktopChecklist.Views
     public class BoardWindowManager : IDisposable
     {
         private readonly MainViewModel _mainVm;
-        private readonly Dictionary<ChecklistBoardViewModel, BoardWindow> _windows = new Dictionary<ChecklistBoardViewModel, BoardWindow>();
+        private readonly Dictionary<ChecklistBoardViewModel, BoardWindow> _pinnedWindows = new();
+        private DesktopSurfaceWindow _desktopSurface;
         private DeleteDialogWindow _deleteDialog;
         private bool _isDisposed;
 
@@ -22,10 +25,24 @@ namespace DesktopChecklist.Views
             _mainVm.PropertyChanged += OnMainPropertyChanged;
         }
 
+        private void EnsureDesktopSurface()
+        {
+            if (_desktopSurface != null || _isDisposed) return;
+            _desktopSurface = new DesktopSurfaceWindow();
+            _desktopSurface.PinChangedRequested += OnBoardPinTransitionRequested;
+            _desktopSurface.DesktopManager.IsIntentionallyHidden = _mainVm.IsHidden;
+            if (!_mainVm.IsHidden)
+            {
+                _desktopSurface.Show();
+                _desktopSurface.DesktopManager.Initialize(rePinAll: false);
+            }
+        }
+
         public void SyncAllExisting()
         {
+            EnsureDesktopSurface();
             foreach (var board in _mainVm.Boards)
-                CreateWindow(board, batchMode: true);
+                AttachBoard(board);
 
             if (_mainVm.IsHidden)
                 ApplyHiddenState(true);
@@ -36,11 +53,13 @@ namespace DesktopChecklist.Views
         private void OnBoardsChanged(object sender, NotifyCollectionChangedEventArgs e)
         {
             if (_isDisposed) return;
+            EnsureDesktopSurface();
 
             if (e.Action == NotifyCollectionChangedAction.Reset)
             {
-                CloseAllBoardWindows();
-                foreach (var b in _mainVm.Boards) CreateWindow(b, batchMode: true);
+                CloseAllPinnedWindows();
+                _desktopSurface?.ClearAllBoards(stopTimers: true);
+                foreach (var b in _mainVm.Boards) AttachBoard(b);
                 if (_mainVm.IsHidden)
                     ApplyHiddenState(true);
                 else
@@ -51,17 +70,13 @@ namespace DesktopChecklist.Views
             if (e.OldItems != null)
             {
                 foreach (ChecklistBoardViewModel oldVm in e.OldItems)
-                    CloseWindow(oldVm);
+                    DetachBoard(oldVm);
             }
 
             if (e.NewItems != null)
             {
-                bool batch = e.NewItems.Count > 1;
                 foreach (ChecklistBoardViewModel newVm in e.NewItems)
-                    CreateWindow(newVm, batchMode: batch);
-
-                if (batch && !_mainVm.IsHidden)
-                    DesktopWindowManager.RePinAllDesktopWindows(forceOrder: false);
+                    AttachBoard(newVm);
             }
         }
 
@@ -75,36 +90,110 @@ namespace DesktopChecklist.Views
                 UpdateDeleteDialog(_mainVm.IsDeleteDialogVisible);
         }
 
-        private void CreateWindow(ChecklistBoardViewModel vm, bool batchMode = false)
+        private void AttachBoard(ChecklistBoardViewModel vm)
         {
-            if (_windows.ContainsKey(vm)) return;
+            if (vm == null) return;
+            if (vm.IsPinnedOnTop)
+            {
+                CreatePinnedWindow(vm);
+            }
+            else
+            {
+                EnsureDesktopSurface();
+                _desktopSurface.AddBoard(vm);
+            }
+        }
+
+        private void DetachBoard(ChecklistBoardViewModel vm)
+        {
+            if (vm == null) return;
+            if (_pinnedWindows.TryGetValue(vm, out var win))
+            {
+                _pinnedWindows.Remove(vm);
+                win.PinRecreateRequested -= OnBoardPinTransitionRequested;
+                win.DesktopManager.IsIntentionallyHidden = true;
+                try { win.Close(); } catch { }
+            }
+            _desktopSurface?.RemoveBoard(vm, stopTimers: true, reflowGroup: true);
+        }
+
+        private void CreatePinnedWindow(ChecklistBoardViewModel vm)
+        {
+            if (_pinnedWindows.ContainsKey(vm)) return;
             var win = new BoardWindow(vm);
-            _windows[vm] = win;
+            win.PinRecreateRequested += OnBoardPinTransitionRequested;
+            _pinnedWindows[vm] = win;
             win.DesktopManager.IsIntentionallyHidden = _mainVm.IsHidden;
             if (!_mainVm.IsHidden)
             {
                 win.Show();
                 win.DesktopManager.Initialize(rePinAll: false);
-                if (!batchMode && !vm.IsPinnedOnTop)
-                {
-                    DesktopWindowManager.RaiseControlBarOnly();
-                }
             }
         }
 
-        private void CloseWindow(ChecklistBoardViewModel vm)
+        private void OnBoardPinTransitionRequested(ChecklistBoardViewModel vm)
         {
-            if (_windows.TryGetValue(vm, out var win))
+            if (_isDisposed || vm == null) return;
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher == null) return;
+
+            dispatcher.BeginInvoke(new Action(() => SwitchBoardPinLayer(vm)), DispatcherPriority.Normal);
+        }
+
+        private void SwitchBoardPinLayer(ChecklistBoardViewModel vm)
+        {
+            if (_isDisposed || vm == null || !_mainVm.Boards.Contains(vm)) return;
+
+            if (vm.IsPinnedOnTop)
             {
-                _windows.Remove(vm);
-                win.DesktopManager.IsIntentionallyHidden = true;
-                try { win.Close(); } catch { }
+                // Move from DesktopSurfaceWindow -> floating Topmost BoardWindow
+                _desktopSurface?.RemoveBoard(vm, stopTimers: false, reflowGroup: true);
+                if (!_pinnedWindows.ContainsKey(vm))
+                {
+                    CreatePinnedWindow(vm);
+                    if (!_mainVm.IsHidden && _pinnedWindows.TryGetValue(vm, out var win))
+                        win.Activate();
+                }
+            }
+            else
+            {
+                // Move from floating Topmost BoardWindow -> DesktopSurfaceWindow
+                EnsureDesktopSurface();
+                if (_pinnedWindows.TryGetValue(vm, out var oldWin))
+                {
+                    var pos = oldWin.DesktopManager.GetScreenPositionDip();
+                    vm.X = pos.X;
+                    vm.Y = pos.Y;
+                    _pinnedWindows.Remove(vm);
+                    oldWin.PinRecreateRequested -= OnBoardPinTransitionRequested;
+                    oldWin.PrepareForReplacement();
+                    _desktopSurface.AddBoard(vm);
+                    try { oldWin.Close(); } catch { }
+                }
+                else if (!_desktopSurface.ContainsBoard(vm))
+                {
+                    _desktopSurface.AddBoard(vm);
+                }
             }
         }
 
         private void ApplyHiddenState(bool isHidden)
         {
-            foreach (var win in _windows.Values.ToList())
+            if (_desktopSurface != null)
+            {
+                _desktopSurface.DesktopManager.IsIntentionallyHidden = isHidden;
+                if (isHidden)
+                {
+                    if (_desktopSurface.IsVisible) _desktopSurface.Hide();
+                }
+                else
+                {
+                    if (!_desktopSurface.IsVisible) _desktopSurface.Show();
+                    _desktopSurface.DesktopManager.Initialize(rePinAll: false);
+                }
+            }
+
+            foreach (var win in _pinnedWindows.Values.ToList())
             {
                 win.DesktopManager.IsIntentionallyHidden = isHidden;
                 if (isHidden)
@@ -117,6 +206,7 @@ namespace DesktopChecklist.Views
                     win.DesktopManager.Initialize(rePinAll: false);
                 }
             }
+
             if (!isHidden) DesktopWindowManager.RePinAllDesktopWindows(forceOrder: false);
         }
 
@@ -144,14 +234,15 @@ namespace DesktopChecklist.Views
             }
         }
 
-        private void CloseAllBoardWindows()
+        private void CloseAllPinnedWindows()
         {
-            foreach (var win in _windows.Values.ToList())
+            foreach (var win in _pinnedWindows.Values.ToList())
             {
+                win.PinRecreateRequested -= OnBoardPinTransitionRequested;
                 win.DesktopManager.IsIntentionallyHidden = true;
                 try { win.Close(); } catch { }
             }
-            _windows.Clear();
+            _pinnedWindows.Clear();
         }
 
         public void Dispose()
@@ -161,7 +252,14 @@ namespace DesktopChecklist.Views
             _mainVm.Boards.CollectionChanged -= OnBoardsChanged;
             _mainVm.PropertyChanged -= OnMainPropertyChanged;
             UpdateDeleteDialog(false);
-            CloseAllBoardWindows();
+            CloseAllPinnedWindows();
+            if (_desktopSurface != null)
+            {
+                _desktopSurface.PinChangedRequested -= OnBoardPinTransitionRequested;
+                _desktopSurface.DesktopManager.IsIntentionallyHidden = true;
+                try { _desktopSurface.Close(); } catch { }
+                _desktopSurface = null;
+            }
         }
     }
 }
