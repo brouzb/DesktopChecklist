@@ -21,10 +21,12 @@
         </Border.Style>
         <Grid>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <Grid Grid.Row="0">
+            <Grid Grid.Row="0" MinHeight="26">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <Border Grid.Column="0" Width="26" Height="26" Margin="0,0,6,0" Background="#66FFFFFF" BorderBrush="#AAFFFFFF" BorderThickness="1" CornerRadius="8" Cursor="SizeAll" MouseLeftButtonDown="MoveGrip_MouseLeftButtonDown" ToolTip="Drag to move">
-                    <TextBlock Text="&#x2725;" Foreground="#141416" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                <Border Grid.Column="0" Width="24" Height="24" Margin="0,0,5,0" VerticalAlignment="Center" Background="#78FFFFFF" BorderBrush="#BBFFFFFF" BorderThickness="1.2" CornerRadius="8" Cursor="SizeAll" MouseLeftButtonDown="MoveGrip_MouseLeftButtonDown" ToolTip="Drag to move" SnapsToDevicePixels="True">
+                    <Path Data="M 6,1 L 6,11 M 1,6 L 11,6 M 4.2,2.8 L 6,1 L 7.8,2.8 M 4.2,9.2 L 6,11 L 7.8,9.2 M 2.8,4.2 L 1,6 L 2.8,7.8 M 9.2,4.2 L 11,6 L 9.2,7.8"
+                          Stroke="#1C1C1E" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          Width="12" Height="12" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
                 </Border>
                 <Button Grid.Column="1" Command="{Binding ToggleExpandCommand}" Width="24" Height="24" Margin="0,0,4,0" VerticalAlignment="Center" Cursor="Hand" FocusVisualStyle="{x:Null}">
                     <Button.Style>
@@ -104,11 +106,85 @@
                         </Path>
                     </Grid>
                 </Button>
-                <Grid Grid.Column="3" VerticalAlignment="Center">
-                    <TextBox FlowDirection="{Binding TitleFlowDirection}" TextAlignment="{Binding TitleTextAlignment}" Text="{Binding Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource AppFontFamily}" FontSize="14" FontWeight="Bold" Foreground="#141416" Background="Transparent" BorderThickness="0" VerticalAlignment="Center" Padding="2" Cursor="IBeam" ToolTip="Click to rename">
+                <Grid Grid.Column="3" VerticalAlignment="Center" Margin="1,0,4,0">
+                    <TextBox x:Name="TitleTextBox"
+                             FlowDirection="{Binding TitleFlowDirection}"
+                             TextAlignment="{Binding TitleTextAlignment}"
+                             Text="{Binding Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             PreviewKeyDown="TitleTextBox_PreviewKeyDown"
+                             LostFocus="TitleTextBox_LostFocus"
+                             DataObject.Pasting="TitleTextBox_Pasting"
+                             FontFamily="{StaticResource AppFontFamily}"
+                             FontSize="13.5"
+                             FontWeight="Bold"
+                             Foreground="#141416"
+                             CaretBrush="#141416"
+                             SelectionBrush="#55007AFF"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             VerticalAlignment="Center"
+                             VerticalContentAlignment="Center"
+                             AcceptsReturn="False"
+                             Cursor="IBeam"
+                             ToolTip="Click to rename (Enter to edit content)">
                         <TextBox.Style>
                             <Style TargetType="TextBox">
                                 <Setter Property="Visibility" Value="Visible"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="TextBox">
+                                            <Border x:Name="TitleBd"
+                                                    MinHeight="26"
+                                                    CornerRadius="7"
+                                                    Background="Transparent"
+                                                    BorderBrush="Transparent"
+                                                    BorderThickness="1"
+                                                    Padding="5,0"
+                                                    SnapsToDevicePixels="True">
+                                                <Grid VerticalAlignment="Center">
+                                                    <TextBlock Text="Untitled"
+                                                               FontFamily="{TemplateBinding FontFamily}"
+                                                               FontSize="{TemplateBinding FontSize}"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="#7A7A80"
+                                                               FlowDirection="{TemplateBinding FlowDirection}"
+                                                               TextAlignment="{TemplateBinding TextAlignment}"
+                                                               VerticalAlignment="Center"
+                                                               Margin="2,0"
+                                                               IsHitTestVisible="False">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding Text, RelativeSource={RelativeSource TemplatedParent}}" Value="">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding Text, RelativeSource={RelativeSource TemplatedParent}}" Value="{x:Null}">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <ScrollViewer x:Name="PART_ContentHost"
+                                                                  Focusable="False"
+                                                                  HorizontalScrollBarVisibility="Hidden"
+                                                                  VerticalScrollBarVisibility="Hidden"
+                                                                  VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="TitleBd" Property="Background" Value="#50FFFFFF"/>
+                                                </Trigger>
+                                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                                    <Setter TargetName="TitleBd" Property="Background" Value="#C8FFFFFF"/>
+                                                    <Setter TargetName="TitleBd" Property="BorderBrush" Value="#88007AFF"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsExpanded}" Value="False">
                                         <Setter Property="Visibility" Value="Collapsed"/>
@@ -130,10 +206,10 @@
                         </TextBlock.Style>
                     </TextBlock>
                 </Grid>
-                <ToggleButton Grid.Column="4" IsChecked="{Binding IsPinnedOnTop, Mode=TwoWay}" Width="24" Height="24" Margin="2,0" Cursor="Hand" ToolTip="{Binding PinToolTip}">
+                <ToggleButton Grid.Column="4" IsChecked="{Binding IsPinnedOnTop, Mode=TwoWay}" Width="24" Height="24" Margin="0,0,4,0" VerticalAlignment="Center" Cursor="Hand" FocusVisualStyle="{x:Null}" ToolTip="{Binding PinToolTip}">
                     <ToggleButton.Template>
                         <ControlTemplate TargetType="ToggleButton">
-                            <Border x:Name="PinBorder" CornerRadius="12" Background="Transparent" BorderBrush="Transparent" BorderThickness="1.2">
+                            <Border x:Name="PinBorder" CornerRadius="12" Background="Transparent" BorderBrush="Transparent" BorderThickness="1.2" SnapsToDevicePixels="True">
                                 <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Path x:Name="PinIconOff"
                                           Data="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V20.5L12,22.5L12.8,20.5V16H18V14L16,12Z"
@@ -174,10 +250,35 @@
                         </ControlTemplate>
                     </ToggleButton.Template>
                 </ToggleButton>
-                <Button Grid.Column="5" Command="{Binding DeleteBoardCommand}" Background="Transparent" BorderThickness="0" Cursor="Hand" FontSize="13" Foreground="#5A5A5E" FontWeight="Bold" Padding="5,2" Margin="2,0" ToolTip="Delete">
+                <Button Grid.Column="5" Command="{Binding DeleteBoardCommand}" Width="24" Height="24" VerticalAlignment="Center" Cursor="Hand" FocusVisualStyle="{x:Null}" ToolTip="Delete">
                     <Button.Style>
                         <Style TargetType="Button">
                             <Setter Property="Visibility" Value="Visible"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="DelBorder" CornerRadius="12" Background="Transparent" BorderBrush="Transparent" BorderThickness="1.2" SnapsToDevicePixels="True">
+                                            <Path x:Name="DelIcon"
+                                                  Data="M 1.5,1.5 L 8.5,8.5 M 8.5,1.5 L 1.5,8.5"
+                                                  Stroke="#5A5A5E" StrokeThickness="1.65"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                  Width="9" Height="9" Stretch="Uniform"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="DelBorder" Property="Background" Value="#24FF3B30"/>
+                                                <Setter TargetName="DelBorder" Property="BorderBrush" Value="#44FF3B30"/>
+                                                <Setter TargetName="DelIcon" Property="Stroke" Value="#D70015"/>
+                                            </Trigger>
+                                            <Trigger Property="IsPressed" Value="True">
+                                                <Setter TargetName="DelBorder" Property="Background" Value="#3DFF3B30"/>
+                                                <Setter TargetName="DelIcon" Property="Stroke" Value="#B00010"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsExpanded}" Value="False">
                                     <Setter Property="Visibility" Value="Collapsed"/>
@@ -185,7 +286,6 @@
                             </Style.Triggers>
                         </Style>
                     </Button.Style>
-                    <TextBlock Text="&#x2715;" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Button>
             </Grid>
             <Grid Grid.Row="1" Height="{Binding Height, Mode=TwoWay}" Margin="0,8,0,0">
@@ -193,18 +293,103 @@
                 <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Border Grid.Row="0" Background="#84FFFFFF" CornerRadius="12" BorderBrush="#B8FFFFFF" BorderThickness="1" Padding="2" Margin="0,0,0,8">
                     <Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Visible"/><Style.Triggers><DataTrigger Binding="{Binding IsChecklistMode}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Border.Style>
-                    <controls:MarkdownRichTextBox FlowDirection="LeftToRight" VisualAlignMode="{Binding TextDirection}" FallbackFlowDirection="{Binding EffectiveFlowDirection}" MarkdownText="{Binding NoteContent, Mode=TwoWay}" DefaultIsBold="{Binding IsBold, Mode=TwoWay}" FontFamily="{StaticResource AppFontFamily}" FontSize="{Binding FontSize}" Foreground="#141416" CaretBrush="#141416" SelectionBrush="#55007AFF" Background="Transparent" BorderThickness="0" Padding="4,4" AcceptsReturn="True" AcceptsTab="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"/>
+                    <controls:MarkdownRichTextBox x:Name="NoteEditor" FlowDirection="LeftToRight" VisualAlignMode="{Binding TextDirection}" FallbackFlowDirection="{Binding EffectiveFlowDirection}" MarkdownText="{Binding NoteContent, Mode=TwoWay}" DefaultIsBold="{Binding IsBold, Mode=TwoWay}" FontFamily="{StaticResource AppFontFamily}" FontSize="{Binding FontSize}" Foreground="#141416" CaretBrush="#141416" SelectionBrush="#55007AFF" Background="Transparent" BorderThickness="0" Padding="4,4" AcceptsReturn="True" AcceptsTab="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"/>
                 </Border>
                 <Grid Grid.Row="0" Margin="0,0,0,8">
                     <Grid.Style><Style TargetType="Grid"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding IsChecklistMode}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Grid.Style>
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                     <Grid Grid.Row="0" Margin="0,0,0,8">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <TextBox FlowDirection="{Binding NewItemFlowDirection}" TextAlignment="{Binding NewItemTextAlignment}" Grid.Column="0" Text="{Binding NewItemText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" KeyDown="NewTaskInput_KeyDown" DataObject.Pasting="NewTaskInput_Pasting" FontFamily="{StaticResource AppFontFamily}" FontSize="{Binding FontSize}" FontWeight="{Binding ContentFontWeight}" Foreground="#141416" Padding="8,5" Background="#96FFFFFF" BorderBrush="#CCFFFFFF" BorderThickness="1" VerticalContentAlignment="Center">
-                            <TextBox.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="8"/></Style></TextBox.Resources>
+                        <TextBox x:Name="NewTaskInput"
+                                 Grid.Column="0"
+                                 Height="34"
+                                 FlowDirection="{Binding NewItemFlowDirection}"
+                                 TextAlignment="{Binding NewItemTextAlignment}"
+                                 Text="{Binding NewItemText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PreviewKeyDown="NewTaskInput_PreviewKeyDown"
+                                 DataObject.Pasting="NewTaskInput_Pasting"
+                                 FontFamily="{StaticResource AppFontFamily}"
+                                 FontSize="{Binding FontSize}"
+                                 FontWeight="{Binding ContentFontWeight}"
+                                 Foreground="#141416"
+                                 CaretBrush="#141416"
+                                 SelectionBrush="#55007AFF"
+                                 VerticalAlignment="Center"
+                                 VerticalContentAlignment="Center">
+                            <TextBox.Template>
+                                <ControlTemplate TargetType="TextBox">
+                                    <Border x:Name="TaskInputBorder"
+                                            CornerRadius="10"
+                                            Background="#B0FFFFFF"
+                                            BorderBrush="#CCFFFFFF"
+                                            BorderThickness="1.2"
+                                            Padding="8,0"
+                                            SnapsToDevicePixels="True">
+                                        <Grid VerticalAlignment="Center">
+                                            <TextBlock Text="Add a task..."
+                                                       FontFamily="{TemplateBinding FontFamily}"
+                                                       FontSize="12.5"
+                                                       FontWeight="Medium"
+                                                       Foreground="#7A7A80"
+                                                       FlowDirection="{TemplateBinding FlowDirection}"
+                                                       TextAlignment="{TemplateBinding TextAlignment}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="2,0"
+                                                       IsHitTestVisible="False">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Text, RelativeSource={RelativeSource TemplatedParent}}" Value="">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Text, RelativeSource={RelativeSource TemplatedParent}}" Value="{x:Null}">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <ScrollViewer x:Name="PART_ContentHost"
+                                                          Focusable="False"
+                                                          HorizontalScrollBarVisibility="Hidden"
+                                                          VerticalScrollBarVisibility="Hidden"
+                                                          VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="TaskInputBorder" Property="Background" Value="#CCFFFFFF"/>
+                                            <Setter TargetName="TaskInputBorder" Property="BorderBrush" Value="#EEFFFFFF"/>
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                            <Setter TargetName="TaskInputBorder" Property="Background" Value="#EEFFFFFF"/>
+                                            <Setter TargetName="TaskInputBorder" Property="BorderBrush" Value="#007AFF"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </TextBox.Template>
                         </TextBox>
-                        <Button Grid.Column="1" Content="&#xFF0B;" Command="{Binding AddTaskCommand}" Background="#007AFF" Foreground="White" FontWeight="Bold" Width="32" Height="32" Margin="6,0,0,0" BorderThickness="0" Cursor="Hand" ToolTip="Add item">
-                            <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="8"/></Style></Button.Resources>
+                        <Button Grid.Column="1" Command="{Binding AddTaskCommand}" Width="34" Height="34" Margin="7,0,0,0" VerticalAlignment="Center" Cursor="Hand" FocusVisualStyle="{x:Null}" ToolTip="Add item">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="AddBtnBorder" CornerRadius="10" Background="#007AFF" BorderBrush="#26FFFFFF" BorderThickness="1" SnapsToDevicePixels="True">
+                                        <Path Data="M 6,1 L 6,11 M 1,6 L 11,6"
+                                              Stroke="#FFFFFF" StrokeThickness="2.1"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              Width="12" Height="12" Stretch="Uniform"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="AddBtnBorder" Property="Background" Value="#0066D6"/>
+                                        </Trigger>
+                                        <Trigger Property="IsPressed" Value="True">
+                                            <Setter TargetName="AddBtnBorder" Property="Background" Value="#0051B3"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
                         </Button>
                     </Grid>
                     <ListBox x:Name="TasksListBox" Grid.Row="1" ItemsSource="{Binding Tasks}" Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Pixel" PreviewMouseMove="TasksListBox_PreviewMouseMove" PreviewMouseLeftButtonUp="TasksListBox_PreviewMouseLeftButtonUp">

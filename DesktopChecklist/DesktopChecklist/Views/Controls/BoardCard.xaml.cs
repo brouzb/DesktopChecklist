@@ -1,9 +1,11 @@
-using System;
+﻿using System;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
+using DesktopChecklist.Core.Helpers;
 using DesktopChecklist.Native;
 using DesktopChecklist.ViewModels;
 
@@ -23,7 +25,203 @@ namespace DesktopChecklist.Views.Controls
         public BoardCard()
         {
             InitializeComponent();
+
+            TitleTextBox.CommandBindings.Add(
+                new CommandBinding(ApplicationCommands.Paste, TitleTextBox_PasteExecuted, AnyTextPaste_CanExecute));
+            NewTaskInput.CommandBindings.Add(
+                new CommandBinding(ApplicationCommands.Paste, NewTaskInput_PasteExecuted, AnyTextPaste_CanExecute));
         }
+
+        private void AnyTextPaste_CanExecute(object sender, CanExecuteRoutedEventArgs e)
+        {
+            bool readOnly = sender is TextBox tb && tb.IsReadOnly;
+            e.CanExecute = !readOnly && ClipboardTextHelper.HasAnyText(null);
+            e.Handled = true;
+        }
+
+        // ─────────────── Title: Enter -> Body, Esc -> Blur, Single-Line Paste ───────────────
+
+        private void TitleTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            Key effectiveKey = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+            var mods = Keyboard.Modifiers;
+
+            if (effectiveKey == Key.Enter || effectiveKey == Key.Return)
+            {
+                e.Handled = true;
+                TrimTitleSilently();
+                FocusCardContentArea();
+                return;
+            }
+
+            if (effectiveKey == Key.Escape)
+            {
+                e.Handled = true;
+                TrimTitleSilently();
+                Keyboard.ClearFocus();
+                return;
+            }
+
+            bool isCtrlShift = (mods & (ModifierKeys.Control | ModifierKeys.Shift)) == (ModifierKeys.Control | ModifierKeys.Shift) &&
+                               (mods & (ModifierKeys.Alt | ModifierKeys.Windows)) == ModifierKeys.None;
+            if (isCtrlShift && effectiveKey == Key.V)
+            {
+                e.Handled = true;
+                try { PasteSingleLineIntoTextBox(TitleTextBox, Clipboard.GetDataObject()); } catch { }
+            }
+        }
+
+        private void TitleTextBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            TrimTitleSilently();
+        }
+
+        private void TrimTitleSilently()
+        {
+            if (TitleTextBox == null) return;
+            string current = TitleTextBox.Text ?? string.Empty;
+            string sanitized = ClipboardTextHelper.SanitizeSingleLine(current);
+            if (!string.Equals(current, sanitized, StringComparison.Ordinal))
+            {
+                TitleTextBox.Text = sanitized;
+            }
+        }
+
+        private void FocusCardContentArea()
+        {
+            if (DataContext is not ChecklistBoardViewModel board) return;
+
+            if (!board.IsExpanded)
+                board.IsExpanded = true;
+
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (board.IsChecklistMode)
+                {
+                    if (NewTaskInput != null)
+                    {
+                        NewTaskInput.Focus();
+                        Keyboard.Focus(NewTaskInput);
+                        NewTaskInput.CaretIndex = NewTaskInput.Text?.Length ?? 0;
+                    }
+                }
+                else
+                {
+                    if (NoteEditor != null)
+                    {
+                        NoteEditor.Focus();
+                        Keyboard.Focus(NoteEditor);
+                        if (NoteEditor.Document != null)
+                            NoteEditor.CaretPosition = NoteEditor.Document.ContentEnd;
+                        NoteEditor.ScrollToEnd();
+                    }
+                }
+            }), DispatcherPriority.Input);
+        }
+
+        private void TitleTextBox_PasteExecuted(object sender, ExecutedRoutedEventArgs e)
+        {
+            e.Handled = true;
+            try { PasteSingleLineIntoTextBox(TitleTextBox, Clipboard.GetDataObject()); } catch { }
+        }
+
+        private void TitleTextBox_Pasting(object sender, DataObjectPastingEventArgs e)
+        {
+            if (e == null) return;
+            e.CancelCommand();
+            PasteSingleLineIntoTextBox(TitleTextBox, e.DataObject);
+        }
+
+        private static void PasteSingleLineIntoTextBox(TextBox tb, IDataObject dataObject)
+        {
+            if (tb == null || tb.IsReadOnly) return;
+            if (!ClipboardTextHelper.TryExtractSingleLineText(dataObject, out string clean) ||
+                string.IsNullOrEmpty(clean))
+                return;
+
+            string current = tb.Text ?? string.Empty;
+            int start = Compat.Clamp(tb.SelectionStart, 0, current.Length);
+            int len = Compat.Clamp(tb.SelectionLength, 0, current.Length - start);
+
+            string before = current.Substring(0, start);
+            string after = current.Substring(start + len);
+            string updated = before + clean + after;
+
+            tb.Text = updated;
+            tb.CaretIndex = Math.Min(updated.Length, start + clean.Length);
+            tb.SelectionLength = 0;
+        }
+
+        // ─────────────── Checklist New Task Input: Enter & Clean Rich/Multiline Paste ───────────────
+
+        private void NewTaskInput_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            Key effectiveKey = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+            var mods = Keyboard.Modifiers;
+
+            if ((effectiveKey == Key.Enter || effectiveKey == Key.Return) &&
+                DataContext is ChecklistBoardViewModel board)
+            {
+                board.ExecuteAddTask();
+                e.Handled = true;
+                return;
+            }
+
+            bool isCtrlShift = (mods & (ModifierKeys.Control | ModifierKeys.Shift)) == (ModifierKeys.Control | ModifierKeys.Shift) &&
+                               (mods & (ModifierKeys.Alt | ModifierKeys.Windows)) == ModifierKeys.None;
+            if (isCtrlShift && effectiveKey == Key.V)
+            {
+                e.Handled = true;
+                try { HandleNewTaskPaste(Clipboard.GetDataObject()); } catch { }
+            }
+        }
+
+        private void NewTaskInput_PasteExecuted(object sender, ExecutedRoutedEventArgs e)
+        {
+            e.Handled = true;
+            try { HandleNewTaskPaste(Clipboard.GetDataObject()); } catch { }
+        }
+
+        private void NewTaskInput_Pasting(object sender, DataObjectPastingEventArgs e)
+        {
+            if (e == null) return;
+            e.CancelCommand();
+            HandleNewTaskPaste(e.DataObject);
+        }
+
+        private void HandleNewTaskPaste(IDataObject dataObject)
+        {
+            if (NewTaskInput == null || NewTaskInput.IsReadOnly) return;
+            if (!ClipboardTextHelper.TryExtractMultilineText(dataObject, out string clean) ||
+                string.IsNullOrEmpty(clean))
+                return;
+
+            if (clean.IndexOf('\n') >= 0 && DataContext is ChecklistBoardViewModel vm)
+            {
+                string current = NewTaskInput.Text ?? string.Empty;
+                int start = Compat.Clamp(NewTaskInput.SelectionStart, 0, current.Length);
+                int len = Compat.Clamp(NewTaskInput.SelectionLength, 0, current.Length - start);
+                string combined = current.Substring(0, start) + clean + current.Substring(start + len);
+
+                vm.NewItemText = string.Empty;
+                vm.AddTasksFromMultilineText(combined);
+                return;
+            }
+
+            string single = ClipboardTextHelper.SanitizeSingleLine(clean);
+            if (string.IsNullOrEmpty(single)) return;
+
+            string txt = NewTaskInput.Text ?? string.Empty;
+            int s = Compat.Clamp(NewTaskInput.SelectionStart, 0, txt.Length);
+            int l = Compat.Clamp(NewTaskInput.SelectionLength, 0, txt.Length - s);
+            string next = txt.Substring(0, s) + single + txt.Substring(s + l);
+
+            NewTaskInput.Text = next;
+            NewTaskInput.CaretIndex = Math.Min(next.Length, s + single.Length);
+            NewTaskInput.SelectionLength = 0;
+        }
+
+        // ─────────────── Drag, Resize & Card Actions ───────────────
 
         private void MoveGrip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
@@ -53,7 +251,7 @@ namespace DesktopChecklist.Views.Controls
         private void ResizeGrip_MouseMove(object sender, MouseEventArgs e)
         {
             if (!_isResizing || DataContext is not ChecklistBoardViewModel board) return;
-            long now = DesktopChecklist.Core.Helpers.Compat.TickCount64;
+            long now = Compat.TickCount64;
             if (now - _lastResizeTick < 16) return;
             _lastResizeTick = now;
 
@@ -66,51 +264,12 @@ namespace DesktopChecklist.Views.Controls
                 _resizeStartHeight + (cur.Y - _resizeStartCursor.Y) / scaleY);
         }
 
-
         private void ResizeGrip_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
             if (!_isResizing) return;
             _isResizing = false;
             if (sender is UIElement grip && grip.IsMouseCaptured) grip.ReleaseMouseCapture();
             if (DataContext is ChecklistBoardViewModel board) board.NotifyDataChanged();
-        }
-        private void NewTaskInput_Pasting(object sender, DataObjectPastingEventArgs e)
-        {
-            if (e == null || e.DataObject == null) return;
-
-            string pasted = null;
-            if (e.DataObject.GetDataPresent(DataFormats.UnicodeText))
-                pasted = e.DataObject.GetData(DataFormats.UnicodeText) as string;
-            else if (e.DataObject.GetDataPresent(DataFormats.Text))
-                pasted = e.DataObject.GetData(DataFormats.Text) as string;
-
-            if (string.IsNullOrEmpty(pasted) || pasted.IndexOfAny(new[] { '\r', '\n' }) < 0)
-                return;
-
-            if (DataContext is DesktopChecklist.ViewModels.ChecklistBoardViewModel vm)
-            {
-                string combined = pasted;
-                if (sender is System.Windows.Controls.TextBox tb && !string.IsNullOrEmpty(tb.Text))
-                {
-                    int start = DesktopChecklist.Core.Helpers.Compat.Clamp(tb.SelectionStart, 0, tb.Text.Length);
-                    int len = DesktopChecklist.Core.Helpers.Compat.Clamp(tb.SelectionLength, 0, tb.Text.Length - start);
-                    combined = tb.Text.Substring(0, start) + pasted + tb.Text.Substring(start + len);
-                }
-
-                e.CancelCommand();
-                vm.NewItemText = string.Empty;
-                vm.AddTasksFromMultilineText(combined);
-            }
-        }
-
-
-        private void NewTaskInput_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Enter && DataContext is ChecklistBoardViewModel board)
-            {
-                board.ExecuteAddTask();
-                e.Handled = true;
-            }
         }
 
         private async void ExportButton_Click(object sender, RoutedEventArgs e)
@@ -234,7 +393,7 @@ namespace DesktopChecklist.Views.Controls
                 foreach (UIElement child in headerGrid.Children)
                 {
                     if (child.Visibility != Visibility.Visible) continue;
-                    int col = DesktopChecklist.Core.Helpers.Compat.Clamp(Grid.GetColumn(child), 0, colCount - 1);
+                    int col = Compat.Clamp(Grid.GetColumn(child), 0, colCount - 1);
                     child.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                     if (child.DesiredSize.Width > colWidths[col])
                         colWidths[col] = child.DesiredSize.Width;

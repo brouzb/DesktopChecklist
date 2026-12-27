@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Threading;
+using DesktopChecklist.Core.Helpers;
 using DesktopChecklist.ViewModels;
 
 namespace DesktopChecklist.Views.Controls
@@ -85,6 +86,7 @@ namespace DesktopChecklist.Views.Controls
             Document = CreateBaseDocument();
 
             CommandBindings.Add(new CommandBinding(EditingCommands.ToggleBold, OnToggleBoldCommand));
+            CommandBindings.Add(new CommandBinding(ApplicationCommands.Paste, OnPasteCommandExecuted, OnPasteCommandCanExecute));
             DataObject.AddPastingHandler(this, OnPasting);
             Loaded += OnControlLoaded;
             Unloaded += OnControlUnloaded;
@@ -180,15 +182,44 @@ namespace DesktopChecklist.Views.Controls
             e.Handled = true;
         }
 
+        private void OnPasteCommandCanExecute(object sender, CanExecuteRoutedEventArgs e)
+        {
+            e.CanExecute = !IsReadOnly && ClipboardTextHelper.HasAnyText(null);
+            e.Handled = true;
+        }
+
+        private void OnPasteCommandExecuted(object sender, ExecutedRoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (IsReadOnly) return;
+            try
+            {
+                PasteCleanPlainText(Clipboard.GetDataObject());
+            }
+            catch { }
+        }
+
         protected override void OnPreviewKeyDown(KeyEventArgs e)
         {
             var mods = Keyboard.Modifiers;
+            Key effectiveKey = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+
             bool isCtrlOnly = (mods & ModifierKeys.Control) == ModifierKeys.Control &&
                               (mods & (ModifierKeys.Alt | ModifierKeys.Shift | ModifierKeys.Windows)) == ModifierKeys.None;
 
-            if (isCtrlOnly && (e.Key == Key.B || (e.Key == Key.ImeProcessed && e.ImeProcessedKey == Key.B)))
+            if (isCtrlOnly && effectiveKey == Key.B)
             {
                 ToggleBoldOnSelection();
+                e.Handled = true;
+                return;
+            }
+
+            bool isCtrlShift = (mods & (ModifierKeys.Control | ModifierKeys.Shift)) == (ModifierKeys.Control | ModifierKeys.Shift) &&
+                               (mods & (ModifierKeys.Alt | ModifierKeys.Windows)) == ModifierKeys.None;
+
+            if (isCtrlShift && effectiveKey == Key.V && !IsReadOnly)
+            {
+                try { PasteCleanPlainText(Clipboard.GetDataObject()); } catch { }
                 e.Handled = true;
                 return;
             }
@@ -198,21 +229,65 @@ namespace DesktopChecklist.Views.Controls
 
         private void OnPasting(object sender, DataObjectPastingEventArgs e)
         {
-            if (e == null || e.DataObject == null) return;
-
-            string pasted = null;
-            if (e.DataObject.GetDataPresent(DataFormats.UnicodeText))
-                pasted = e.DataObject.GetData(DataFormats.UnicodeText) as string;
-            else if (e.DataObject.GetDataPresent(DataFormats.Text))
-                pasted = e.DataObject.GetData(DataFormats.Text) as string;
-
+            if (e == null) return;
             e.CancelCommand();
-            if (string.IsNullOrEmpty(pasted)) return;
+            if (IsReadOnly) return;
+            PasteCleanPlainText(e.DataObject);
+        }
 
-            string normalized = pasted.Replace("\r\n", "\n").Replace("\r", "\n");
-            Selection.Text = normalized;
-            Selection.Select(Selection.End, Selection.End);
+        private void PasteCleanPlainText(IDataObject dataObject)
+        {
+            if (!ClipboardTextHelper.TryExtractMultilineText(dataObject, out string normalized) ||
+                string.IsNullOrEmpty(normalized))
+                return;
+
+            if (Document == null)
+                Document = CreateBaseDocument();
+
+            if (Document.Blocks.Count == 0)
+            {
+                Document.Blocks.Add(new Paragraph
+                {
+                    Margin = new Thickness(0),
+                    FontWeight = DefaultIsBold ? FontWeights.Bold : FontWeights.Normal
+                });
+            }
+
+            _isInternalUpdate = true;
+            try
+            {
+                using (DeclareChangeBlock())
+                {
+                    if (!Selection.IsEmpty)
+                        Selection.Text = string.Empty;
+
+                    string[] lines = normalized.Split('\n');
+                    for (int i = 0; i < lines.Length; i++)
+                    {
+                        if (i > 0)
+                        {
+                            TextPointer breakPos = Selection.End.GetInsertionPosition(LogicalDirection.Forward) ?? Selection.End;
+                            TextPointer nextParaPos = breakPos.InsertParagraphBreak();
+                            if (nextParaPos.Paragraph != null)
+                                nextParaPos.Paragraph.Margin = new Thickness(0);
+                            Selection.Select(nextParaPos, nextParaPos);
+                        }
+
+                        if (lines[i].Length > 0)
+                        {
+                            Selection.Text = lines[i];
+                            Selection.Select(Selection.End, Selection.End);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                _isInternalUpdate = false;
+            }
+
             ApplySmartDirectionsToAllParagraphs();
+            Selection.End.Paragraph?.BringIntoView();
             _syncDebounceTimer.Stop();
             _hasPendingSync = false;
             SyncMarkdownFromDocument();

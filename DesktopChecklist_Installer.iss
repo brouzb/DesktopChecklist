@@ -1,5 +1,5 @@
 #define MyAppName "DesktopChecklist"
-#define MyAppVersion "1.1.2"
+#define MyAppVersion "1.1.3"
 #define MyAppExeName "DesktopChecklist.exe"
 
 [Setup]
