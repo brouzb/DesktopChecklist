@@ -1,4 +1,7 @@
 ﻿using System;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Globalization;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,6 +16,13 @@ namespace DesktopChecklist.Views.Controls
 {
     public partial class BoardCard : UserControl
     {
+        private const double BodyTopMargin = 8.0;
+        private const double ExpandedChromeHeight = 23.0;   // Padding 10+10 + Border 1.5+1.5
+        private const double CollapsedChromeHeight = 17.0;  // Padding 7+7 + Border 1.5+1.5
+        private const double MinNoteBodyHeight = 136.0;
+        private const double MinChecklistBodyHeight = 148.0;
+        private const double StandaloneMaxBodyCap = 420.0;
+
         private TaskItemViewModel _draggedTask;
         private bool _isDraggingTask;
 
@@ -22,6 +32,14 @@ namespace DesktopChecklist.Views.Controls
         private double _resizeStartHeight;
         private long _lastResizeTick;
 
+        private ChecklistBoardViewModel _subscribedVm;
+        private bool _hasManualHeight;
+        private bool _isExpandAnimating;
+        private readonly DispatcherTimer _autoFitTimer;
+
+        public event Action<bool> ContentAutoFitResized;
+        public Func<double> MaxBodyHeightProvider { get; set; }
+
         public BoardCard()
         {
             InitializeComponent();
@@ -30,12 +48,389 @@ namespace DesktopChecklist.Views.Controls
                 new CommandBinding(ApplicationCommands.Paste, TitleTextBox_PasteExecuted, AnyTextPaste_CanExecute));
             NewTaskInput.CommandBindings.Add(
                 new CommandBinding(ApplicationCommands.Paste, NewTaskInput_PasteExecuted, AnyTextPaste_CanExecute));
+
+            _autoFitTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
+            _autoFitTimer.Tick += OnAutoFitTimerTick;
+
+            DataContextChanged += OnCardDataContextChanged;
+            Loaded += OnCardLoaded;
+            Unloaded += OnCardUnloaded;
+        }
+
+        private void OnCardLoaded(object sender, RoutedEventArgs e)
+        {
+            AttachVmSubscriptions(DataContext as ChecklistBoardViewModel);
+            SyncInitialExpandVisualState();
+        }
+
+        private void OnCardUnloaded(object sender, RoutedEventArgs e)
+        {
+            _autoFitTimer.Stop();
+            DetachVmSubscriptions();
+        }
+
+        private void OnCardDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            DetachVmSubscriptions();
+            if (IsLoaded)
+            {
+                AttachVmSubscriptions(e.NewValue as ChecklistBoardViewModel);
+                SyncInitialExpandVisualState();
+            }
+        }
+
+        private void AttachVmSubscriptions(ChecklistBoardViewModel vm)
+        {
+            if (ReferenceEquals(_subscribedVm, vm)) return;
+            DetachVmSubscriptions();
+            _subscribedVm = vm;
+            if (_subscribedVm != null)
+            {
+                _subscribedVm.PropertyChanged += OnSubscribedVmPropertyChanged;
+                _subscribedVm.Tasks.CollectionChanged += OnSubscribedTasksChanged;
+            }
+        }
+
+        private void DetachVmSubscriptions()
+        {
+            if (_subscribedVm != null)
+            {
+                _subscribedVm.PropertyChanged -= OnSubscribedVmPropertyChanged;
+                _subscribedVm.Tasks.CollectionChanged -= OnSubscribedTasksChanged;
+                _subscribedVm = null;
+            }
+        }
+
+        private void OnSubscribedVmPropertyChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (_subscribedVm == null || !_subscribedVm.IsExpanded || _isExpandAnimating || _isResizing)
+                return;
+
+            if (e.PropertyName == nameof(ChecklistBoardViewModel.NoteContent) ||
+                e.PropertyName == nameof(ChecklistBoardViewModel.FontSize) ||
+                e.PropertyName == nameof(ChecklistBoardViewModel.IsBold) ||
+                e.PropertyName == nameof(ChecklistBoardViewModel.IsChecklistMode) ||
+                e.PropertyName == nameof(ChecklistBoardViewModel.IsFontSizePopupOpen) ||
+                e.PropertyName == nameof(ChecklistBoardViewModel.IsQrOverlayOpen))
+            {
+                ScheduleAutoFitRefresh();
+            }
+        }
+
+        private void OnSubscribedTasksChanged(object sender, NotifyCollectionChangedEventArgs e)
+        {
+            if (_subscribedVm == null || !_subscribedVm.IsExpanded || _isExpandAnimating || _isResizing)
+                return;
+
+            ScheduleAutoFitRefresh();
+        }
+
+        private void ScheduleAutoFitRefresh()
+        {
+            _autoFitTimer.Stop();
+            _autoFitTimer.Start();
+        }
+
+        private void OnAutoFitTimerTick(object sender, EventArgs e)
+        {
+            _autoFitTimer.Stop();
+            if (_subscribedVm == null || !_subscribedVm.IsExpanded || _isExpandAnimating || _isResizing)
+                return;
+
+            bool needsOverlayRoom = _subscribedVm.IsQrOverlayOpen || _subscribedVm.IsFontSizePopupOpen;
+            if (_hasManualHeight && !needsOverlayRoom)
+                return;
+
+            double budget = ResolveEffectiveMaxBodyHeight(null);
+            double ideal = CalculateAutoFitBodyHeight(budget);
+            if (_hasManualHeight && needsOverlayRoom)
+                ideal = Math.Max(_subscribedVm.Height, ideal);
+
+            if (Math.Abs(ideal - _subscribedVm.Height) >= 6.0)
+            {
+                _subscribedVm.SetHeightSilently(ideal);
+                ContentAutoFitResized?.Invoke(true);
+            }
+        }
+
+        public void SyncInitialExpandVisualState()
+        {
+            if (_isExpandAnimating || BodyClipHost == null) return;
+            bool expanded = DataContext is ChecklistBoardViewModel vm && vm.IsExpanded;
+
+            CardRootBorder?.ClearValue(WidthProperty);
+            if (expanded)
+            {
+                BodyClipHost.Visibility = Visibility.Visible;
+                BodyClipHost.ClearValue(HeightProperty);
+                BodyClipHost.Opacity = 1.0;
+            }
+            else
+            {
+                BodyClipHost.Visibility = Visibility.Collapsed;
+                BodyClipHost.Height = 0.0;
+                BodyClipHost.Opacity = 0.0;
+            }
+        }
+
+        public double GetExpectedTotalHeight()
+        {
+            double headerH = HeaderGrid != null && HeaderGrid.ActualHeight >= 20 ? HeaderGrid.ActualHeight : 26.0;
+            if (DataContext is ChecklistBoardViewModel vm && vm.IsExpanded)
+                return Math.Ceiling(headerH + ExpandedChromeHeight + BodyTopMargin + vm.Height);
+            return Math.Ceiling(headerH + CollapsedChromeHeight);
+        }
+
+        private double ResolveEffectiveMaxBodyHeight(double? explicitBudget)
+        {
+            double standaloneMax = Math.Min(StandaloneMaxBodyCap, Math.Max(220.0, SystemParameters.WorkArea.Height * 0.50));
+            if (explicitBudget.HasValue && !double.IsNaN(explicitBudget.Value) && explicitBudget.Value > 0)
+                return Compat.Clamp(explicitBudget.Value, MinChecklistBodyHeight, standaloneMax);
+
+            if (MaxBodyHeightProvider != null)
+            {
+                double provided = MaxBodyHeightProvider();
+                if (!double.IsNaN(provided) && provided > 0)
+                    return Compat.Clamp(provided, MinChecklistBodyHeight, standaloneMax);
+            }
+
+            return standaloneMax;
+        }
+
+        public double CalculateAutoFitBodyHeight(double? maxBodyBudget = null)
+        {
+            if (DataContext is not ChecklistBoardViewModel vm) return MinNoteBodyHeight;
+
+            var dpi = VisualTreeHelper.GetDpi(this);
+            double pixelsPerDip = dpi.PixelsPerDip > 0 ? dpi.PixelsPerDip : 1.0;
+            var fontFamily = NoteEditor?.FontFamily ?? FontFamily ?? new FontFamily("Segoe UI");
+            double fontSize = Compat.Clamp(vm.FontSize, 10.0, 32.0);
+            double cardWidth = Compat.Clamp(vm.Width, 240.0, 760.0);
+
+            double toolbarH = 28.0;
+            if (BottomToolbarGrid != null && BottomToolbarGrid.ActualHeight >= 22 && BottomToolbarGrid.ActualHeight <= 90)
+                toolbarH = BottomToolbarGrid.ActualHeight;
+            else if (cardWidth < 290)
+                toolbarH = 54.0;
+
+            double maxBodyH = ResolveEffectiveMaxBodyHeight(maxBodyBudget);
+            double bodyH;
+
+            if (vm.IsChecklistMode)
+            {
+                double taskTextWidth = Math.Max(100.0, cardWidth - 122.0);
+                var weight = vm.IsBold ? FontWeights.Bold : FontWeights.Normal;
+                var typeface = new Typeface(fontFamily, FontStyles.Normal, weight, FontStretches.Normal);
+                double singleLine = Math.Ceiling(fontSize * 1.55);
+
+                double tasksTotalH = 0.0;
+                if (vm.Tasks.Count == 0)
+                {
+                    tasksTotalH = 38.0;
+                }
+                else
+                {
+                    for (int i = 0; i < vm.Tasks.Count; i++)
+                    {
+                        string t = vm.Tasks[i]?.Text ?? string.Empty;
+                        double textH = singleLine;
+                        if (!string.IsNullOrEmpty(t))
+                        {
+                            var dir = ChecklistBoardViewModel.DetectFirstStrongDirection(t, vm.EffectiveFlowDirection);
+                            var ft = new FormattedText(t, CultureInfo.CurrentUICulture, dir, typeface, fontSize, Brushes.Black, pixelsPerDip)
+                            {
+                                MaxTextWidth = taskTextWidth
+                            };
+                            textH = Math.Max(singleLine, ft.Height * 1.05);
+                        }
+                        tasksTotalH += Math.Ceiling(textH + 22.0);
+                    }
+                    tasksTotalH += 4.0;
+                }
+
+                bodyH = 42.0 + tasksTotalH + 8.0 + toolbarH + 8.0;
+                double minH = Math.Min(MinChecklistBodyHeight, maxBodyH);
+                bodyH = Compat.Clamp(Math.Ceiling(bodyH), minH, maxBodyH);
+            }
+            else
+            {
+                double textWrapWidth = Math.Max(130.0, cardWidth - 54.0);
+                string content = vm.NoteContent ?? string.Empty;
+                bool hasMarkdownBold = content.IndexOf("**", StringComparison.Ordinal) >= 0;
+                var weight = (vm.IsBold || hasMarkdownBold) ? FontWeights.Bold : FontWeights.Normal;
+                var typeface = new Typeface(fontFamily, FontStyles.Normal, weight, FontStretches.Normal);
+                double singleLine = Math.Ceiling(fontSize * 1.62);
+
+                double textTotalH = 0.0;
+                if (string.IsNullOrEmpty(content))
+                {
+                    textTotalH = singleLine * 2.0;
+                }
+                else
+                {
+                    string[] lines = content.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
+                    for (int i = 0; i < lines.Length; i++)
+                    {
+                        string line = lines[i];
+                        if (hasMarkdownBold && line.IndexOf("**", StringComparison.Ordinal) >= 0)
+                            line = line.Replace("**", string.Empty);
+
+                        if (string.IsNullOrEmpty(line))
+                        {
+                            textTotalH += singleLine;
+                        }
+                        else
+                        {
+                            var dir = ChecklistBoardViewModel.DetectFirstStrongDirection(line, vm.EffectiveFlowDirection);
+                            var ft = new FormattedText(line, CultureInfo.CurrentUICulture, dir, typeface, fontSize, Brushes.Black, pixelsPerDip)
+                            {
+                                MaxTextWidth = textWrapWidth
+                            };
+                            textTotalH += Math.Max(singleLine, ft.Height * 1.08);
+                        }
+                    }
+                }
+
+                bodyH = textTotalH + 24.0 + 8.0 + toolbarH + 8.0;
+                double minH = Math.Min(MinNoteBodyHeight, maxBodyH);
+                bodyH = Compat.Clamp(Math.Ceiling(bodyH), minH, maxBodyH);
+            }
+
+            if (vm.IsQrOverlayOpen)
+                bodyH = Math.Max(bodyH, Math.Min(270.0, Math.Max(maxBodyH, 230.0)));
+            else if (vm.IsFontSizePopupOpen)
+                bodyH = Math.Max(bodyH, 148.0);
+
+            return Math.Ceiling(bodyH);
+        }
+
+        public void PrepareExpandAnimation(
+            bool isExpanding,
+            double targetCollapsedWidth,
+            double maxBodyHeightBudget,
+            out double startWidth,
+            out double targetWidth,
+            out double startBodyClipHeight,
+            out double targetBodyClipHeight,
+            out double targetTotalHeight)
+        {
+            _autoFitTimer.Stop();
+            _isExpandAnimating = true;
+
+            var vm = DataContext as ChecklistBoardViewModel;
+            double headerH = HeaderGrid != null && HeaderGrid.ActualHeight >= 20 ? HeaderGrid.ActualHeight : 26.0;
+
+            if (isExpanding)
+            {
+                _hasManualHeight = false;
+
+                double resolvedTargetW = vm != null ? vm.Width : 320.0;
+                if (!double.IsNaN(targetCollapsedWidth) && targetCollapsedWidth >= 140 && resolvedTargetW < targetCollapsedWidth)
+                {
+                    resolvedTargetW = targetCollapsedWidth;
+                    vm?.SetSizeSilently(resolvedTargetW, vm.Height);
+                }
+
+                double idealBodyH = CalculateAutoFitBodyHeight(maxBodyHeightBudget);
+                vm?.SetHeightSilently(idealBodyH);
+
+                double currentW = CardRootBorder != null && CardRootBorder.ActualWidth > 60
+                    ? CardRootBorder.ActualWidth
+                    : (vm != null && !double.IsNaN(vm.CollapsedSyncedWidth) ? vm.CollapsedSyncedWidth : MeasureNaturalCollapsedWidth());
+
+                startWidth = currentW;
+                targetWidth = resolvedTargetW;
+                startBodyClipHeight = BodyClipHost != null && BodyClipHost.Visibility == Visibility.Visible && !double.IsNaN(BodyClipHost.Height)
+                    ? BodyClipHost.Height
+                    : (BodyClipHost != null && BodyClipHost.Visibility == Visibility.Visible ? BodyClipHost.ActualHeight : 0.0);
+                targetBodyClipHeight = idealBodyH + BodyTopMargin;
+                targetTotalHeight = Math.Ceiling(headerH + ExpandedChromeHeight + targetBodyClipHeight);
+
+                if (BodyClipHost != null)
+                {
+                    BodyClipHost.Visibility = Visibility.Visible;
+                    BodyClipHost.Height = startBodyClipHeight;
+                    if (startBodyClipHeight <= 1.0)
+                        BodyClipHost.Opacity = 0.0;
+                }
+                if (CardRootBorder != null)
+                    CardRootBorder.Width = startWidth;
+            }
+            else
+            {
+                double currentW = CardRootBorder != null && CardRootBorder.ActualWidth > 60
+                    ? CardRootBorder.ActualWidth
+                    : (vm != null ? vm.Width : 320.0);
+
+                double collapsedW = !double.IsNaN(targetCollapsedWidth) && targetCollapsedWidth >= 90
+                    ? targetCollapsedWidth
+                    : (vm != null && !double.IsNaN(vm.CollapsedSyncedWidth) ? vm.CollapsedSyncedWidth : MeasureNaturalCollapsedWidth());
+
+                startWidth = currentW;
+                targetWidth = collapsedW;
+
+                double currentClipH = 0.0;
+                if (BodyClipHost != null && BodyClipHost.Visibility == Visibility.Visible)
+                {
+                    currentClipH = !double.IsNaN(BodyClipHost.Height) && BodyClipHost.Height > 0
+                        ? BodyClipHost.Height
+                        : BodyClipHost.ActualHeight;
+                }
+                if (currentClipH <= 1.0 && vm != null)
+                    currentClipH = vm.Height + BodyTopMargin;
+
+                startBodyClipHeight = currentClipH;
+                targetBodyClipHeight = 0.0;
+                targetTotalHeight = Math.Ceiling(headerH + CollapsedChromeHeight);
+
+                if (BodyClipHost != null)
+                {
+                    BodyClipHost.Visibility = Visibility.Visible;
+                    BodyClipHost.Height = startBodyClipHeight;
+                }
+                if (CardRootBorder != null)
+                    CardRootBorder.Width = startWidth;
+            }
+        }
+
+        public void ApplyExpandAnimationFrame(double cardWidth, double bodyClipHeight, double bodyOpacity)
+        {
+            if (CardRootBorder != null && cardWidth >= 90)
+                CardRootBorder.Width = cardWidth;
+
+            if (BodyClipHost != null)
+            {
+                BodyClipHost.Height = Math.Max(0.0, bodyClipHeight);
+                BodyClipHost.Opacity = Compat.Clamp(bodyOpacity, 0.0, 1.0);
+            }
+        }
+
+        public void FinishExpandAnimation(bool isExpanded)
+        {
+            _isExpandAnimating = false;
+            CardRootBorder?.ClearValue(WidthProperty);
+
+            if (BodyClipHost != null)
+            {
+                if (isExpanded)
+                {
+                    BodyClipHost.Visibility = Visibility.Visible;
+                    BodyClipHost.ClearValue(HeightProperty);
+                    BodyClipHost.Opacity = 1.0;
+                }
+                else
+                {
+                    BodyClipHost.Visibility = Visibility.Collapsed;
+                    BodyClipHost.Height = 0.0;
+                    BodyClipHost.Opacity = 0.0;
+                }
+            }
         }
 
         private void AnyTextPaste_CanExecute(object sender, CanExecuteRoutedEventArgs e)
         {
             bool readOnly = sender is TextBox tb && tb.IsReadOnly;
-            e.CanExecute = !readOnly && ClipboardTextHelper.HasAnyText(null);
+            e.CanExecute = !readOnly;
             e.Handled = true;
         }
 
@@ -245,6 +640,7 @@ namespace DesktopChecklist.Views.Controls
             _resizeStartWidth = board.Width;
             _resizeStartHeight = board.Height;
             _isResizing = true;
+            _hasManualHeight = true;
             grip.CaptureMouse();
         }
 
@@ -262,6 +658,7 @@ namespace DesktopChecklist.Views.Controls
             board.SetSizeSilently(
                 _resizeStartWidth + (cur.X - _resizeStartCursor.X) / scaleX,
                 _resizeStartHeight + (cur.Y - _resizeStartCursor.Y) / scaleY);
+            ContentAutoFitResized?.Invoke(false);
         }
 
         private void ResizeGrip_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -269,6 +666,7 @@ namespace DesktopChecklist.Views.Controls
             if (!_isResizing) return;
             _isResizing = false;
             if (sender is UIElement grip && grip.IsMouseCaptured) grip.ReleaseMouseCapture();
+            ContentAutoFitResized?.Invoke(true);
             if (DataContext is ChecklistBoardViewModel board) board.NotifyDataChanged();
         }
 
@@ -384,28 +782,32 @@ namespace DesktopChecklist.Views.Controls
 
         public double MeasureNaturalCollapsedWidth()
         {
-            if (CardRootBorder?.Child is Grid rootGrid &&
-                rootGrid.Children.Count > 0 &&
-                rootGrid.Children[0] is Grid headerGrid)
+            if (DataContext is ChecklistBoardViewModel vm)
             {
-                int colCount = Math.Max(1, headerGrid.ColumnDefinitions.Count);
-                double[] colWidths = new double[colCount];
-                foreach (UIElement child in headerGrid.Children)
-                {
-                    if (child.Visibility != Visibility.Visible) continue;
-                    int col = Compat.Clamp(Grid.GetColumn(child), 0, colCount - 1);
-                    child.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                    if (child.DesiredSize.Width > colWidths[col])
-                        colWidths[col] = child.DesiredSize.Width;
-                }
-                headerGrid.InvalidateMeasure();
+                string title = vm.FirstWordTitle ?? string.Empty;
+                var dpi = VisualTreeHelper.GetDpi(this);
+                double pixelsPerDip = dpi.PixelsPerDip > 0 ? dpi.PixelsPerDip : 1.0;
+                var fontFamily = FontFamily ?? new FontFamily("Segoe UI");
+                var typeface = new Typeface(fontFamily, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
 
-                double sum = CardRootBorder.Padding.Left + CardRootBorder.Padding.Right +
-                             CardRootBorder.BorderThickness.Left + CardRootBorder.BorderThickness.Right;
-                for (int i = 0; i < colCount; i++) sum += colWidths[i];
-                if (sum >= 90) return Math.Ceiling(sum) + 2;
+                double titleWidth = 28.0;
+                if (!string.IsNullOrEmpty(title))
+                {
+                    var ft = new FormattedText(
+                        title,
+                        CultureInfo.CurrentUICulture,
+                        vm.TitleFlowDirection,
+                        typeface,
+                        13.5,
+                        Brushes.Black,
+                        pixelsPerDip);
+                    titleWidth = Math.Ceiling(ft.WidthIncludingTrailingWhitespace);
+                }
+
+                // Collapsed chrome: Border/Padding (19) + Move(29) + Expand(28) + Copy(29) + TitleMargins(11) + Pin(28) + Cushion(6) = 150
+                return Math.Ceiling(150.0 + titleWidth);
             }
-            return ActualWidth > 90 ? ActualWidth : 160;
+            return ActualWidth > 120 ? ActualWidth : 170;
         }
 
         private static T FindVisualParent<T>(DependencyObject child) where T : DependencyObject

@@ -184,7 +184,7 @@ namespace DesktopChecklist.Views.Controls
 
         private void OnPasteCommandCanExecute(object sender, CanExecuteRoutedEventArgs e)
         {
-            e.CanExecute = !IsReadOnly && ClipboardTextHelper.HasAnyText(null);
+            e.CanExecute = !IsReadOnly;
             e.Handled = true;
         }
 

@@ -61,8 +61,19 @@ namespace DesktopChecklist.Views
                 _desktopManager.Initialize(rePinAll: false);
             _desktopManager.ClampToPrimaryScreen();
             SyncBackPositionIfClamped();
+            if (Content is BoardCard card)
+            {
+                card.ContentAutoFitResized += OnCardContentAutoFitResized;
+                card.MaxBodyHeightProvider = () => CardSnapManager.GetMaxBodyHeightBudget(this);
+            }
             if (!_vm.IsExpanded) RefreshWindowSizeToContent();
             CardSnapManager.Register(this);
+        }
+
+        private void OnCardContentAutoFitResized(bool animate)
+        {
+            if (_isReplacingWindow || !_vm.IsExpanded) return;
+            CardSnapManager.OnCardContentResized(this, animate);
         }
 
         public void BeginNativeDrag(UIElement source)
@@ -112,6 +123,58 @@ namespace DesktopChecklist.Views
             return ActualWidth > 90 ? ActualWidth : 160;
         }
 
+        public double GetExpectedTotalHeight()
+        {
+            if (Content is BoardCard card)
+                return card.GetExpectedTotalHeight();
+            return ActualHeight > 30 ? ActualHeight : 43;
+        }
+
+        public void PrepareExpandAnimation(
+            bool isExpanding,
+            double targetCollapsedWidth,
+            double maxBodyHeightBudget,
+            out double startWidth,
+            out double targetWidth,
+            out double startBodyClipHeight,
+            out double targetBodyClipHeight,
+            out double targetTotalHeight)
+        {
+            if (Content is BoardCard card)
+            {
+                card.PrepareExpandAnimation(
+                    isExpanding,
+                    targetCollapsedWidth,
+                    maxBodyHeightBudget,
+                    out startWidth,
+                    out targetWidth,
+                    out startBodyClipHeight,
+                    out targetBodyClipHeight,
+                    out targetTotalHeight);
+                return;
+            }
+
+            startWidth = ActualWidth > 90 ? ActualWidth : _vm.Width;
+            targetWidth = isExpanding ? _vm.Width : (!double.IsNaN(targetCollapsedWidth) ? targetCollapsedWidth : 160);
+            startBodyClipHeight = isExpanding ? 0 : _vm.Height + 8;
+            targetBodyClipHeight = isExpanding ? _vm.Height + 8 : 0;
+            targetTotalHeight = isExpanding ? _vm.Height + 57 : 43;
+        }
+
+        public void ApplyExpandAnimationFrame(double cardWidth, double bodyClipHeight, double bodyOpacity)
+        {
+            if (Content is BoardCard card)
+                card.ApplyExpandAnimationFrame(cardWidth, bodyClipHeight, bodyOpacity);
+        }
+
+        public void FinishExpandAnimation(bool isExpanded)
+        {
+            if (Content is BoardCard card)
+                card.FinishExpandAnimation(isExpanded);
+            _desktopManager.ClampToPrimaryScreen();
+            SyncBackPositionIfClamped();
+        }
+
         public void RefreshSizeForSnap()
         {
             InvalidateMeasure();
@@ -141,16 +204,10 @@ namespace DesktopChecklist.Views
 
             if (e.PropertyName == nameof(ChecklistBoardViewModel.IsExpanded))
             {
-                RefreshWindowSizeToContent();
                 if (_vm.IsExpanded)
-                {
                     DesktopWindowManager.PromoteInstanceToTopOfDeck(_desktopManager);
-                }
-                else
-                {
-                    _ = Dispatcher.BeginInvoke(new Action(() => CardSnapManager.OnCardCollapsed(this)),
-                        System.Windows.Threading.DispatcherPriority.Loaded);
-                }
+
+                CardSnapManager.OnCardExpandChanged(this, _vm.IsExpanded);
             }
             else if (e.PropertyName == nameof(ChecklistBoardViewModel.Title))
             {
@@ -191,6 +248,11 @@ namespace DesktopChecklist.Views
         private void OnClosed(object sender, EventArgs e)
         {
             _vm.PropertyChanged -= OnVmPropertyChanged;
+            if (Content is BoardCard card)
+            {
+                card.ContentAutoFitResized -= OnCardContentAutoFitResized;
+                card.MaxBodyHeightProvider = null;
+            }
             CardSnapManager.Unregister(this, reflowGroup: !_isReplacingWindow);
             if (!_isReplacingWindow)
                 _vm.StopTimers();

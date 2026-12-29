@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -36,6 +36,14 @@ namespace DesktopChecklist.Views
                 _vm = vm;
                 _card = card;
                 _vm.PropertyChanged += OnVmPropertyChanged;
+                _card.ContentAutoFitResized += OnCardContentAutoFitResized;
+                _card.MaxBodyHeightProvider = () => CardSnapManager.GetMaxBodyHeightBudget(this);
+            }
+
+            private void OnCardContentAutoFitResized(bool animate)
+            {
+                if (_isDetaching || !_vm.IsExpanded) return;
+                CardSnapManager.OnCardContentResized(this, animate);
             }
 
             public Point GetPositionDip()
@@ -74,6 +82,39 @@ namespace DesktopChecklist.Views
 
             public void BringToFrontInLayer() => _surface.BringCardToFront(_card);
 
+            public double GetExpectedTotalHeight() => _card.GetExpectedTotalHeight();
+
+            public void PrepareExpandAnimation(
+                bool isExpanding,
+                double targetCollapsedWidth,
+                double maxBodyHeightBudget,
+                out double startWidth,
+                out double targetWidth,
+                out double startBodyClipHeight,
+                out double targetBodyClipHeight,
+                out double targetTotalHeight)
+            {
+                _card.PrepareExpandAnimation(
+                    isExpanding,
+                    targetCollapsedWidth,
+                    maxBodyHeightBudget,
+                    out startWidth,
+                    out targetWidth,
+                    out startBodyClipHeight,
+                    out targetBodyClipHeight,
+                    out targetTotalHeight);
+            }
+
+            public void ApplyExpandAnimationFrame(double cardWidth, double bodyClipHeight, double bodyOpacity)
+            {
+                _card.ApplyExpandAnimationFrame(cardWidth, bodyClipHeight, bodyOpacity);
+            }
+
+            public void FinishExpandAnimation(bool isExpanded)
+            {
+                _card.FinishExpandAnimation(isExpanded);
+            }
+
             public void ClampAndSync()
             {
                 var p = GetPositionDip();
@@ -94,15 +135,9 @@ namespace DesktopChecklist.Views
                 if (e.PropertyName == nameof(ChecklistBoardViewModel.IsExpanded))
                 {
                     if (_vm.IsExpanded)
-                    {
                         BringToFrontInLayer();
-                        _ = _surface.Dispatcher.BeginInvoke(new Action(ClampAndSync), DispatcherPriority.Loaded);
-                    }
-                    else
-                    {
-                        _ = _surface.Dispatcher.BeginInvoke(new Action(() => CardSnapManager.OnCardCollapsed(this)),
-                            DispatcherPriority.Loaded);
-                    }
+
+                    CardSnapManager.OnCardExpandChanged(this, _vm.IsExpanded);
                 }
                 else if (e.PropertyName == nameof(ChecklistBoardViewModel.Title))
                 {
@@ -135,6 +170,8 @@ namespace DesktopChecklist.Views
             {
                 _isDetaching = true;
                 _vm.PropertyChanged -= OnVmPropertyChanged;
+                _card.ContentAutoFitResized -= OnCardContentAutoFitResized;
+                _card.MaxBodyHeightProvider = null;
                 CardSnapManager.Unregister(this, reflowGroup: reflowGroup);
                 if (stopTimers)
                     _vm.StopTimers();

@@ -15,5 +15,17 @@ namespace DesktopChecklist.Views
         double MeasureNaturalCollapsedWidth();
         void RefreshSizeForSnap();
         void BringToFrontInLayer();
+        double GetExpectedTotalHeight();
+        void PrepareExpandAnimation(
+            bool isExpanding,
+            double targetCollapsedWidth,
+            double maxBodyHeightBudget,
+            out double startWidth,
+            out double targetWidth,
+            out double startBodyClipHeight,
+            out double targetBodyClipHeight,
+            out double targetTotalHeight);
+        void ApplyExpandAnimationFrame(double cardWidth, double bodyClipHeight, double bodyOpacity);
+        void FinishExpandAnimation(bool isExpanded);
     }
 }

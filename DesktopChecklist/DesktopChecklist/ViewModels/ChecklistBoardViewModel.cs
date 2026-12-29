@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -139,7 +139,7 @@ namespace DesktopChecklist.ViewModels
             get => _height;
             set
             {
-                double clamped = DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round(value), 180, 860);
+                double clamped = DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round(value), 86, 860);
                 if (SetProperty(ref _height, clamped))
                 {
                     OnPropertyChanged(nameof(CardDimensionsText));
@@ -151,11 +151,22 @@ namespace DesktopChecklist.ViewModels
         public void SetSizeSilently(double width, double height)
         {
             double w = DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round(width), 240, 760);
-            double h = DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round(height), 180, 860);
+            double h = DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round(height), 86, 860);
             bool changed = false;
             if (Math.Abs(_width - w) >= 1) { _width = w; OnPropertyChanged(nameof(Width)); OnPropertyChanged(nameof(CardSizeSliderValue)); changed = true; }
             if (Math.Abs(_height - h) >= 1) { _height = h; OnPropertyChanged(nameof(Height)); changed = true; }
             if (changed) OnPropertyChanged(nameof(CardDimensionsText));
+        }
+
+        public void SetHeightSilently(double height)
+        {
+            double h = DesktopChecklist.Core.Helpers.Compat.Clamp(Math.Round(height), 86, 860);
+            if (Math.Abs(_height - h) >= 1)
+            {
+                _height = h;
+                OnPropertyChanged(nameof(Height));
+                OnPropertyChanged(nameof(CardDimensionsText));
+            }
         }
 
         public double CardSizeSliderValue
@@ -236,7 +247,9 @@ namespace DesktopChecklist.ViewModels
                 {
                     OnPropertyChanged(nameof(PinToolTip));
                     _cachedCardBackground = null;
+                    _cachedCardBorder = null;
                     OnPropertyChanged(nameof(CardBackgroundBrush));
+                    OnPropertyChanged(nameof(CardBorderBrush));
                     NotifyDataChanged();
                 }
             }
@@ -277,7 +290,9 @@ namespace DesktopChecklist.ViewModels
                 if (SetProperty(ref _boardColor, value))
                 {
                     _cachedCardBackground = null;
+                    _cachedCardBorder = null;
                     OnPropertyChanged(nameof(CardBackgroundBrush));
+                    OnPropertyChanged(nameof(CardBorderBrush));
                     NotifyDataChanged();
                 }
             }
@@ -601,6 +616,8 @@ namespace DesktopChecklist.ViewModels
 
         public ObservableCollection<TaskItemViewModel> Tasks { get; } = new ObservableCollection<TaskItemViewModel>();
 
+        private Brush _cachedCardBorder;
+
         public Brush CardBackgroundBrush
         {
             get
@@ -608,73 +625,63 @@ namespace DesktopChecklist.ViewModels
                 if (_cachedCardBackground != null) return _cachedCardBackground;
                 if (string.Equals(BoardColor, DefaultGlassColor, StringComparison.OrdinalIgnoreCase))
                 {
-                    var defaultGlass = new LinearGradientBrush
-                    {
-                        StartPoint = new Point(0, 0),
-                        EndPoint = new Point(0.35, 1)
-                    };
-                    if (_isPinnedOnTop)
-                    {
-                        defaultGlass.GradientStops.Add(new GradientStop(Color.FromArgb(0xDC, 255, 255, 255), 0.0));
-                        defaultGlass.GradientStops.Add(new GradientStop(Color.FromArgb(0xBE, 255, 255, 255), 0.48));
-                        defaultGlass.GradientStops.Add(new GradientStop(Color.FromArgb(0xCE, 255, 255, 255), 1.0));
-                    }
-                    else
-                    {
-                        defaultGlass.GradientStops.Add(new GradientStop(Color.FromArgb(0xB8, 255, 255, 255), 0.0));
-                        defaultGlass.GradientStops.Add(new GradientStop(Color.FromArgb(0x82, 255, 255, 255), 0.48));
-                        defaultGlass.GradientStops.Add(new GradientStop(Color.FromArgb(0xA4, 255, 255, 255), 1.0));
-                    }
-                    defaultGlass.Freeze();
-                    _cachedCardBackground = defaultGlass;
+                    var solidDefault = new SolidColorBrush(Color.FromRgb(0xF2, 0xF2, 0xF7));
+                    solidDefault.Freeze();
+                    _cachedCardBackground = solidDefault;
                     return _cachedCardBackground;
                 }
+
                 Color raw = ColorPalettes.ParseHex(BoardColor, Color.FromRgb(216, 238, 254));
-                Color tint = BoostPastel(raw, 0.82);
-
-                byte aTop = _isPinnedOnTop ? (byte)239 : (byte)221;
-                byte aMid = _isPinnedOnTop ? (byte)225 : (byte)200;
-                byte aBot = _isPinnedOnTop ? (byte)233 : (byte)214;
-
-                var glass = new LinearGradientBrush
-                {
-                    StartPoint = new Point(0, 0),
-                    EndPoint = new Point(0.35, 1)
-                };
-                glass.GradientStops.Add(new GradientStop(MixWhite(tint, 0.38, aTop), 0.0));
-                glass.GradientStops.Add(new GradientStop(MixWhite(tint, 0.06, aMid), 0.44));
-                glass.GradientStops.Add(new GradientStop(MixWhite(tint, 0.18, aBot), 1.0));
-                glass.Freeze();
-
-                _cachedCardBackground = glass;
+                Color tint = BoostPastel(raw, 0.88);
+                var solidColor = new SolidColorBrush(MixWhite(tint, 0.14, 255));
+                solidColor.Freeze();
+                _cachedCardBackground = solidColor;
                 return _cachedCardBackground;
             }
         }
 
         private static Color BoostPastel(Color c, double factor)
         {
-            static byte B(byte v, double f) => (byte)DesktopChecklist.Core.Helpers.Compat.Clamp((int)Math.Round(255.0 - (255.0 - v) * f), 0, 255);
+            byte B(byte v, double f) => (byte)Math.Max(0, Math.Min(255, Math.Round(255.0 - (255.0 - v) * f)));
             return Color.FromRgb(B(c.R, factor), B(c.G, factor), B(c.B, factor));
         }
 
         private static Color MixWhite(Color c, double whiteRatio, byte alpha)
         {
-            byte M(byte v) => (byte)DesktopChecklist.Core.Helpers.Compat.Clamp((int)Math.Round(v * (1.0 - whiteRatio) + 255.0 * whiteRatio), 0, 255);
+            byte M(byte v) => (byte)Math.Max(0, Math.Min(255, Math.Round(v * (1.0 - whiteRatio) + 255.0 * whiteRatio)));
             return Color.FromArgb(alpha, M(c.R), M(c.G), M(c.B));
         }
 
-        public Brush CardBorderBrush => _defaultBorderBrush;
+        private static Color Darken(Color c, double amount)
+        {
+            byte D(byte v) => (byte)Math.Max(0, Math.Min(255, Math.Round(v * (1.0 - amount))));
+            return Color.FromRgb(D(c.R), D(c.G), D(c.B));
+        }
+
+        public Brush CardBorderBrush
+        {
+            get
+            {
+                if (_cachedCardBorder != null) return _cachedCardBorder;
+                if (string.Equals(BoardColor, DefaultGlassColor, StringComparison.OrdinalIgnoreCase))
+                {
+                    _cachedCardBorder = _defaultBorderBrush;
+                    return _cachedCardBorder;
+                }
+
+                Color raw = ColorPalettes.ParseHex(BoardColor, Color.FromRgb(216, 238, 254));
+                Color tint = BoostPastel(raw, 0.88);
+                var border = new SolidColorBrush(Darken(MixWhite(tint, 0.14, 255), 0.15));
+                border.Freeze();
+                _cachedCardBorder = border;
+                return _cachedCardBorder;
+            }
+        }
+
         private static readonly Brush _defaultBorderBrush = CreateFrozenBorder();
         private static Brush CreateFrozenBorder()
         {
-            var brush = new LinearGradientBrush
-            {
-                StartPoint = new Point(0, 0),
-                EndPoint = new Point(1, 1)
-            };
-            brush.GradientStops.Add(new GradientStop(Color.FromArgb(238, 255, 255, 255), 0.0));
-            brush.GradientStops.Add(new GradientStop(Color.FromArgb(148, 255, 255, 255), 0.48));
-            brush.GradientStops.Add(new GradientStop(Color.FromArgb(212, 255, 255, 255), 1.0));
+            var brush = new SolidColorBrush(Color.FromRgb(0xC7, 0xC7, 0xCC));
             brush.Freeze();
             return brush;
         }
@@ -724,7 +731,7 @@ namespace DesktopChecklist.ViewModels
                 _x = Math.Max(0, model.X);
                 _y = Math.Max(0, model.Y);
                 _width = model.Width >= 220 ? model.Width : 320;
-                _height = model.Height >= 160 ? model.Height : 360;
+                _height = model.Height >= 80 ? model.Height : 360;
                 _isExpanded = model.IsExpanded;
                 _isMiniCollapsed = !model.IsExpanded;
                 _isChecklistMode = model.IsChecklistMode;

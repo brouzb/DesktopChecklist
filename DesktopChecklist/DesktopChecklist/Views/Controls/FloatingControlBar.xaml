@@ -13,24 +13,12 @@
     <Border x:Name="BarBorder"
             CornerRadius="16" BorderThickness="1.5"
             Padding="6,5" SnapsToDevicePixels="True" UseLayoutRounding="True">
-        <Border.Background>
-            <LinearGradientBrush StartPoint="0,0" EndPoint="0.35,1">
-                <GradientStop Color="#B8FFFFFF" Offset="0.0"/>
-                <GradientStop Color="#82FFFFFF" Offset="0.48"/>
-                <GradientStop Color="#A4FFFFFF" Offset="1.0"/>
-            </LinearGradientBrush>
-        </Border.Background>
-        <Border.BorderBrush>
-            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#EEFFFFFF" Offset="0.0"/>
-                <GradientStop Color="#96FFFFFF" Offset="0.48"/>
-                <GradientStop Color="#D4FFFFFF" Offset="1.0"/>
-            </LinearGradientBrush>
-        </Border.BorderBrush>
+        <Border.Background><SolidColorBrush Color="#FFF2F2F7"/></Border.Background>
+        <Border.BorderBrush><SolidColorBrush Color="#FFC7C7CC"/></Border.BorderBrush>
 
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
             <Border Width="26" Height="26" Margin="0,0,6,0"
-                    Background="#66FFFFFF" BorderBrush="#AAFFFFFF" BorderThickness="1"
+                    Background="#FFFFFFFF" BorderBrush="#FFD1D1D6" BorderThickness="1"
                     CornerRadius="8" Cursor="SizeAll"
                     MouseLeftButtonDown="MoveGrip_MouseLeftButtonDown"
                     ToolTip="Drag to move this bar anywhere">
